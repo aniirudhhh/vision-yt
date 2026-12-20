@@ -310,6 +310,7 @@ fun HomeScreen(
                     // (100% from YouTube FEwhat_to_watch — never hardcoded!)
                     if (homeChips.size >= 2) {
                         item(key = "home_dynamic_chips") {
+                            val pillShape = remember { RoundedCornerShape(NuvioRadius.lg) }
                             LazyRow(
                                 contentPadding = PaddingValues(horizontal = 16.dp),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -319,27 +320,15 @@ fun HomeScreen(
                             ) {
                                 items(homeChips, key = { it.id }) { chip ->
                                     val isSelected = chip.id == activeChip?.id
-                                    val bgColor by animateColorAsState(
-                                        targetValue = if (isSelected) palette.overlaySelected else palette.surface,
-                                        animationSpec = tween(180),
-                                        label = "home_chip_bg",
-                                    )
-                                    val textColor by animateColorAsState(
-                                        targetValue = if (isSelected) palette.textPrimary else palette.textSecondary,
-                                        animationSpec = tween(180),
-                                        label = "home_chip_text",
-                                    )
-                                    val borderColor by animateColorAsState(
-                                        targetValue = if (isSelected) palette.borderSelected else palette.borderDefault,
-                                        animationSpec = tween(180),
-                                        label = "home_chip_border",
-                                    )
+                                    val bgColor = if (isSelected) palette.overlaySelected else palette.surface
+                                    val textColor = if (isSelected) palette.textPrimary else palette.textSecondary
+                                    val borderColor = if (isSelected) palette.borderSelected else palette.borderDefault
                                     Box(
                                         contentAlignment = Alignment.Center,
                                         modifier = Modifier
-                                            .clip(RoundedCornerShape(NuvioRadius.lg))
+                                            .clip(pillShape)
                                             .background(bgColor)
-                                            .border(0.75.dp, borderColor, RoundedCornerShape(NuvioRadius.lg))
+                                            .border(0.75.dp, borderColor, pillShape)
                                             .clickable { selectedChipId = chip.id }
                                             .padding(horizontal = 12.dp, vertical = 8.dp),
                                     ) {

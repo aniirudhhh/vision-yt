@@ -758,14 +758,15 @@ fun PlayerScreen(
             val fullControlsAlpha = ((expand - 0.65f) / 0.35f).coerceIn(0f, 1f)
             val miniControlsAlpha = ((0.35f - expand) / 0.35f).coerceIn(0f, 1f)
 
-            // Smooth backdrop + optional subtle Ambient Mode glow behind portrait player
+            // Smooth backdrop + Ambient Mode glow (skip expensive 56dp blur during mid-morph for 120fps)
             if (bgAlpha > 0.01f) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(palette.background.copy(alpha = bgAlpha)),
                 ) {
-                    if (appSettings.ambientMode && bgAlpha > 0.25f) {
+                    val ambientAlpha = ((expand - 0.72f) / 0.28f).coerceIn(0f, 1f) * 0.46f
+                    if (appSettings.ambientMode && ambientAlpha > 0.01f) {
                         val ambientUrl = remember(currentItem.id, currentItem.thumbnail) {
                             if (currentItem.id.length == 11) {
                                 "https://i.ytimg.com/vi/${currentItem.id}/hqdefault.jpg"
@@ -777,7 +778,7 @@ fun PlayerScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(fullY + fullVideoH + 220.dp)
-                                .graphicsLayer { alpha = (bgAlpha * 0.46f).coerceIn(0f, 0.46f) },
+                                .graphicsLayer { alpha = ambientAlpha },
                         ) {
                             AsyncImage(
                                 model = ambientUrl,
@@ -824,8 +825,10 @@ fun PlayerScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(detailsHeight)
-                        .offset { IntOffset(0, with(density) { detailsOffsetY.roundToPx() }) }
-                        .graphicsLayer { alpha = detailsAlpha },
+                        .graphicsLayer {
+                            translationY = with(density) { detailsOffsetY.toPx() }
+                            alpha = detailsAlpha
+                        },
                 ) { showingLyrics ->
                     if (showingLyrics) {
                         SyncedLyricsPanel(
@@ -1103,6 +1106,7 @@ fun PlayerScreen(
 
                             // 4. Filter pills row (no "Related" label, exact same squircle style as Like/Dislike pills)
                             Spacer(Modifier.height(14.dp))
+                            val pillShape = remember { RoundedCornerShape(NuvioRadius.lg) }
                             LazyRow(
                                 contentPadding = PaddingValues(horizontal = 16.dp),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1110,27 +1114,15 @@ fun PlayerScreen(
                             ) {
                                 items(relatedChips, key = { it.id }) { chip ->
                                     val isSelected = chip.id == activeChip?.id
-                                    val bgColor by animateColorAsState(
-                                        targetValue = if (isSelected) palette.overlaySelected else palette.surface,
-                                        animationSpec = tween(180),
-                                        label = "chip_bg",
-                                    )
-                                    val textColor by animateColorAsState(
-                                        targetValue = if (isSelected) palette.textPrimary else palette.textSecondary,
-                                        animationSpec = tween(180),
-                                        label = "chip_text",
-                                    )
-                                    val borderColor by animateColorAsState(
-                                        targetValue = if (isSelected) palette.borderSelected else palette.borderDefault,
-                                        animationSpec = tween(180),
-                                        label = "chip_border",
-                                    )
+                                    val bgColor = if (isSelected) palette.overlaySelected else palette.surface
+                                    val textColor = if (isSelected) palette.textPrimary else palette.textSecondary
+                                    val borderColor = if (isSelected) palette.borderSelected else palette.borderDefault
                                     Box(
                                         contentAlignment = Alignment.Center,
                                         modifier = Modifier
-                                            .clip(RoundedCornerShape(NuvioRadius.lg))
+                                            .clip(pillShape)
                                             .background(bgColor)
-                                            .border(0.75.dp, borderColor, RoundedCornerShape(NuvioRadius.lg))
+                                            .border(0.75.dp, borderColor, pillShape)
                                             .clickable { selectedChipId = chip.id }
                                             .padding(horizontal = 12.dp, vertical = 8.dp),
                                     ) {
@@ -1212,16 +1204,29 @@ fun PlayerScreen(
             }
 
             // THE SINGLE LIVE MORPHING VIDEO BOX (full 16:9 <-> YouTube floating rounded mini-player!)
-            val miniShape = RoundedCornerShape(videoCorner)
+            val miniShape = if (expand >= 0.99f) {
+                androidx.compose.ui.graphics.RectangleShape
+            } else {
+                remember((videoCorner.value * 2f).roundToInt()) {
+                    RoundedCornerShape(videoCorner)
+                }
+            }
             Box(
                 modifier = Modifier
-                    .offset { IntOffset(with(density) { videoX.roundToPx() }, with(density) { videoY.roundToPx() }) }
+                    .graphicsLayer {
+                        translationX = with(density) { videoX.toPx() }
+                        translationY = with(density) { videoY.toPx() }
+                    }
                     .width(videoW)
                     .height(videoH)
-                    .shadow(
-                        elevation = lerp(14.dp, 0.dp, expand),
-                        shape = miniShape,
-                        clip = false,
+                    .then(
+                        if (expand < 0.95f) {
+                            Modifier.shadow(
+                                elevation = lerp(14.dp, 0.dp, expand),
+                                shape = miniShape,
+                                clip = false,
+                            )
+                        } else Modifier,
                     )
                     .clip(miniShape)
                     .background(Color.Black)

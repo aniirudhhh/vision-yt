@@ -141,7 +141,7 @@ private fun NuvioYTAppRoot(isInPip: Boolean) {
     var feeds by remember { mutableStateOf<TasteStore.FeedData?>(null) }
     var isLoadingFeeds by remember { mutableStateOf(true) }
     var libraryRefreshToken by remember { mutableIntStateOf(0) }
-    var playerExpandFraction by remember { mutableFloatStateOf(0f) }
+    val playerExpandState = remember { mutableFloatStateOf(0f) }
 
     val hazeState = remember { HazeState() }
     val navBarScrollState = rememberNuvioNavBarScrollState()
@@ -165,7 +165,7 @@ private fun NuvioYTAppRoot(isInPip: Boolean) {
             playerHost.refreshProgress()
             delay(250L)
         }
-        playerExpandFraction = 0f
+        playerExpandState.floatValue = 0f
     }
 
     fun loadFeeds(isRefresh: Boolean = false) {
@@ -216,8 +216,7 @@ private fun NuvioYTAppRoot(isInPip: Boolean) {
         navBarScrollState.expand()
     }
 
-    val navAlpha = if (playerHost.hasActiveVideo) (1f - playerExpandFraction * 1.4f).coerceIn(0f, 1f) else 1f
-    val showNavbar = !isInPip && !showSettings && !showYouTubeLogin && activeChannel == null && navAlpha > 0.02f
+    val showNavbar = !isInPip && !showSettings && !showYouTubeLogin && activeChannel == null && !isPlayerExpanded
 
     Box(modifier = Modifier.fillMaxSize().background(palette.background)) {
         if (!isInPip) {
@@ -335,7 +334,11 @@ private fun NuvioYTAppRoot(isInPip: Boolean) {
                     accentColor = palette.accent,
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
-                        .graphicsLayer { alpha = navAlpha },
+                        .graphicsLayer {
+                            alpha = if (playerHost.hasActiveVideo) {
+                                (1f - playerExpandState.floatValue * 1.4f).coerceIn(0f, 1f)
+                            } else 1f
+                        },
                 )
             }
 
@@ -490,7 +493,7 @@ private fun NuvioYTAppRoot(isInPip: Boolean) {
                 subscriptionsVersion = subscriptionsVersion,
                 onOpenChannel = { activeChannel = it },
                 onSubscriptionsChanged = { subscriptionsVersion++ },
-                onExpandFractionChanged = { playerExpandFraction = it },
+                onExpandFractionChanged = { playerExpandState.floatValue = it },
             )
         }
     }
