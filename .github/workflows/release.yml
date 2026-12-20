@@ -1,0 +1,81 @@
+name: Build & Release APK
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build Release APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install required Android SDK packages
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platform-tools" "build-tools;36.0.0" "platforms;android-37.0" || true
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build release APK
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon
+
+      - name: Prepare versioned APK
+        id: apk
+        run: |
+          VERSION="${GITHUB_REF_NAME}"
+          SRC="app/build/outputs/apk/release/app-release.apk"
+          OUT="VISION-${VERSION}.apk"
+          cp "$SRC" "$OUT"
+          echo "apk_path=$OUT" >> "$GITHUB_OUTPUT"
+          ls -lh "$OUT"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.apk.outputs.apk_path }}
+          path: ${{ steps.apk.outputs.apk_path }}
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ${{ steps.apk.outputs.apk_path }}
+          name: VISION ${{ github.ref_name }}
+          generate_release_notes: true
+          make_latest: 'true'
+          body: |
+            ## VISION ${{ github.ref_name }}
+
+            Native Android YouTube client built with Jetpack Compose, Media3 ExoPlayer, Hugeicons, and on-device NewPipeExtractor.
+
+            ### Highlights
+            - Cinematic Home with `50%` full-bleed Hero (`1:1` YouTube Music artwork fallback) and dynamic YouTube filter pills (`All` default)
+            - Morphing single-surface player (full portrait/landscape, floating YouTube-style mini-player, PiP, background audio)
+            - Always-visible interactive bottom-edge progress bar with preview timestamp
+            - Related Videos with dynamic Watch-Next filter pills and smooth transitions
+            - Description sheet with clickable timestamps & URLs, Comments with replies, and synced LRCLIB lyrics
+            - Channel Profiles, Subscriptions tab, live Search with always-visible Recent Searches, and preserved tab state
+            - Fail-fast HTTP 403/410/416 recovery with client rotation and mid-playback stall watchdog
+
+            > **Note:** If upgrading from a locally built debug-signed APK, uninstall the previous build once before installing this release APK.
