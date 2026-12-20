@@ -35,8 +35,8 @@ object PlayerBridge {
             val appCtx = context.applicationContext
             val loadControl = DefaultLoadControl.Builder()
                 .setBufferDurationsMs(
-                    /* minBufferMs = */ 30_000,
-                    /* maxBufferMs = */ 60_000,
+                    /* minBufferMs = */ 45_000,
+                    /* maxBufferMs = */ 120_000,
                     /* bufferForPlaybackMs = */ 1_000,
                     /* bufferForPlaybackAfterRebufferMs = */ 2_000,
                 )

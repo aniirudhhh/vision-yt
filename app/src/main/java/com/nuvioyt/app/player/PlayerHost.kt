@@ -126,6 +126,9 @@ class PlayerHost(
     private var lastSavedPosMs: Long = 0L
     private var loadJob: Job? = null
     private var stallWatchdogJob: Job? = null
+    private var prewarmJob: Job? = null
+    private var prewarmedBundle: StreamBundle? = null
+    private var prewarmedForVideoId: String? = null
 
     val currentItem: VideoItem?
         get() = queue.getOrNull(currentIndex)
@@ -307,15 +310,24 @@ class PlayerHost(
         isBuffering = true
         errorMsg = null
         val stepDown = refreshAttempts >= 3
+        val readyWarm = prewarmedBundle?.takeIf {
+            it.videoId == item.id && (System.currentTimeMillis() - it.extractedAtMs) < 90_000L
+        }
+        prewarmedBundle = null
         loadJob?.cancel()
         loadJob = scope.launch {
-            runCatching {
-                YouTubeEngine.loadStreamData(
-                    videoId = item.id,
-                    forceRefresh = true,
-                    excludeClients = if (retrySameFreshClient) emptySet() else failedClients.toSet(),
-                )
-            }.onSuccess { fresh ->
+            val result = if (readyWarm != null && refreshAttempts == 1) {
+                Result.success(readyWarm)
+            } else {
+                runCatching {
+                    YouTubeEngine.loadStreamData(
+                        videoId = item.id,
+                        forceRefresh = true,
+                        excludeClients = if (retrySameFreshClient) emptySet() else failedClients.toSet(),
+                    )
+                }
+            }
+            result.onSuccess { fresh ->
                 isRecovering = false
                 if (currentItem?.id != item.id) return@onSuccess
                 val merged = if (previous != null) {
@@ -514,6 +526,29 @@ class PlayerHost(
             lastSavedPosMs = pos
             TasteStore.recordPosition(item.id, pos, dur)
         }
+        // Silently pre-warm a fresh URL once a VISIONOS stream passes 38s age,
+        // so YouTube's ~48–64s Range 403 cutoff recovers instantly instead of pausing ~1.5s.
+        val b = bundle
+        if (item != null && b != null && !b.isLive &&
+            b.sourceClient.equals("VISIONOS", ignoreCase = true) &&
+            prewarmedForVideoId != item.id &&
+            prewarmJob?.isActive != true &&
+            pos >= 25_000L &&
+            (System.currentTimeMillis() - b.extractedAtMs) >= 35_000L &&
+            (dur <= 0L || dur - pos > 25_000L)
+        ) {
+            prewarmedForVideoId = item.id
+            prewarmJob = scope.launch {
+                runCatching {
+                    YouTubeEngine.loadStreamData(item.id, forceRefresh = true, excludeClients = emptySet())
+                }.onSuccess { fresh ->
+                    if (currentItem?.id == item.id && fresh.qualities.isNotEmpty()) {
+                        prewarmedBundle = fresh
+                        Log.d("NuvioYTPlayer", "Pre-warmed fresh URL for ${item.id} (${fresh.sourceClient})")
+                    }
+                }
+            }
+        }
     }
 
     fun close() {
@@ -524,6 +559,9 @@ class PlayerHost(
         }
         loadJob?.cancel()
         stallWatchdogJob?.cancel()
+        prewarmJob?.cancel()
+        prewarmedBundle = null
+        prewarmedForVideoId = null
         isRecovering = false
         refreshAttempts = 0
         failedClients.clear()
@@ -546,6 +584,7 @@ class PlayerHost(
     fun dispose() {
         loadJob?.cancel()
         stallWatchdogJob?.cancel()
+        prewarmJob?.cancel()
         exoPlayer.removeListener(playerListener)
     }
 
@@ -630,6 +669,9 @@ class PlayerHost(
     private fun loadCurrent(item: VideoItem) {
         loadJob?.cancel()
         stallWatchdogJob?.cancel()
+        prewarmJob?.cancel()
+        prewarmedBundle = null
+        prewarmedForVideoId = null
         isRecovering = false
         refreshAttempts = 0
         failedClients.clear()
