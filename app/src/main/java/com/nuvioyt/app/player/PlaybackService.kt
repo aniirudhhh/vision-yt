@@ -107,12 +107,14 @@ object PlayerBridge {
 
     fun ensureServiceStarted(context: Context) {
         val appCtx = context.applicationContext
-        val intent = Intent(appCtx, PlaybackService::class.java)
-        runCatching { ContextCompat.startForegroundService(appCtx, intent) }
-            .onFailure { err ->
-                Log.w(TAG, "startForegroundService failed, falling back to startService: ${err.message}")
-                runCatching { appCtx.startService(intent) }
-            }
+        if (activeService == null) {
+            val intent = Intent(appCtx, PlaybackService::class.java)
+            runCatching { ContextCompat.startForegroundService(appCtx, intent) }
+                .onFailure { err ->
+                    Log.w(TAG, "startForegroundService failed, falling back to startService: ${err.message}")
+                    runCatching { appCtx.startService(intent) }
+                }
+        }
         // Connect an official MediaController so Media3's MediaSessionService binds and keeps
         // the foreground media notification + Lock Screen + Samsung Now Bar live.
         if (controllerFuture == null) {
@@ -123,7 +125,7 @@ object PlayerBridge {
                 Log.w(TAG, "MediaController connect failed: ${err.message}")
             }
         }
-        activeService?.refreshNotification(forceForeground = true)
+        activeService?.refreshNotification(forceForeground = false)
     }
 
     fun notifyMetadataUpdated(metadata: MediaMetadata) {
@@ -165,6 +167,8 @@ class PlaybackService : MediaSessionService() {
     }
 
     private var mediaSession: MediaSession? = null
+    private var isUpdatingNotification = false
+    private var lastNotificationUpdateMs = 0L
 
     private inner class VisionSessionPlayer(player: Player) : ForwardingPlayer(player) {
         override fun getAvailableCommands(): Player.Commands {
@@ -264,20 +268,26 @@ class PlaybackService : MediaSessionService() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val result = super.onStartCommand(intent, flags, startId)
-        refreshNotification(forceForeground = PlayerBridge.isVideoActive)
-        return result
+        // NEVER call onUpdateNotification(session, true) from onStartCommand —
+        // Media3's onUpdateNotification calls startForegroundService(), creating an infinite loop!
+        return super.onStartCommand(intent, flags, startId)
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
 
     internal fun refreshNotification(forceForeground: Boolean) {
         val session = mediaSession ?: return
-        runCatching {
+        val now = System.currentTimeMillis()
+        if (isUpdatingNotification || (!forceForeground && now - lastNotificationUpdateMs < 250L)) return
+        isUpdatingNotification = true
+        lastNotificationUpdateMs = now
+        try {
             onUpdateNotification(session, forceForeground)
             Log.d(TAG, "onUpdateNotification(fg=$forceForeground) title=${PlayerBridge.currentMetadata.title}")
-        }.onFailure { err ->
+        } catch (err: Throwable) {
             Log.w(TAG, "onUpdateNotification failed: ${err.message}")
+        } finally {
+            isUpdatingNotification = false
         }
     }
 

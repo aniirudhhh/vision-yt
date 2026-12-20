@@ -211,7 +211,7 @@ fun HomeScreen(
                 }
                 if (more.isNotEmpty()) {
                     if (currentChip != null && !currentChip.isAll) {
-                        if (activeChip?.id == currentChip.id) {
+                        if (activeChip.id == currentChip.id) {
                             extraChipVideos = (extraChipVideos + more).distinctBy { it.id }
                         }
                     } else {
