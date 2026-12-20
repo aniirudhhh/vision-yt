@@ -14,8 +14,8 @@ android {
         applicationId = "com.nuvioyt.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 5
-        versionName = "0.1.4"
+        versionCode = 6
+        versionName = "0.1.5"
     }
 
     val releaseKeystorePath = System.getenv("RELEASE_KEYSTORE_PATH")
@@ -39,17 +39,21 @@ android {
         }
     }
 
+    val disableMinify = (project.findProperty("disableMinify") as? String)?.toBoolean() == true
+
     buildTypes {
         getByName("debug") {
             isDebuggable = true
         }
         getByName("release") {
-            isMinifyEnabled = true
-            isShrinkResources = true
-            proguardFiles(
-                getDefaultProguardFile("proguard-android-optimize.txt"),
-                "proguard-rules.pro",
-            )
+            isMinifyEnabled = !disableMinify
+            isShrinkResources = !disableMinify
+            if (!disableMinify) {
+                proguardFiles(
+                    getDefaultProguardFile("proguard-android-optimize.txt"),
+                    "proguard-rules.pro",
+                )
+            }
             signingConfig = if (hasReleaseSigning) {
                 signingConfigs.getByName("release")
             } else {

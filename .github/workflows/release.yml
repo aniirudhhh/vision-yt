@@ -46,7 +46,7 @@ jobs:
             echo "No KEYSTORE_BASE64 secret set — falling back to debug signing"
           fi
 
-      - name: Build release APK
+      - name: Build R8 release APK
         env:
           RELEASE_KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           RELEASE_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
@@ -54,28 +54,42 @@ jobs:
         run: |
           chmod +x gradlew
           ./gradlew assembleRelease --no-daemon
+          cp app/build/outputs/apk/release/app-release.apk "VISION-${GITHUB_REF_NAME}.apk"
 
-      - name: Prepare versioned APK
+      - name: Build unminified release APK
+        env:
+          RELEASE_KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          ./gradlew assembleRelease -PdisableMinify=true --no-daemon
+          cp app/build/outputs/apk/release/app-release.apk "VISION-${GITHUB_REF_NAME}-unminified.apk"
+
+      - name: Prepare versioned APKs
         id: apk
         run: |
           VERSION="${GITHUB_REF_NAME}"
-          SRC="app/build/outputs/apk/release/app-release.apk"
-          OUT="VISION-${VERSION}.apk"
-          cp "$SRC" "$OUT"
-          echo "apk_path=$OUT" >> "$GITHUB_OUTPUT"
-          ls -lh "$OUT"
+          OUT_R8="VISION-${VERSION}.apk"
+          OUT_FULL="VISION-${VERSION}-unminified.apk"
+          echo "apk_r8=$OUT_R8" >> "$GITHUB_OUTPUT"
+          echo "apk_full=$OUT_FULL" >> "$GITHUB_OUTPUT"
+          ls -lh "$OUT_R8" "$OUT_FULL"
 
-      - name: Upload APK artifact
+      - name: Upload APK artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ steps.apk.outputs.apk_path }}
-          path: ${{ steps.apk.outputs.apk_path }}
+          name: VISION-${{ github.ref_name }}-apks
+          path: |
+            ${{ steps.apk.outputs.apk_r8 }}
+            ${{ steps.apk.outputs.apk_full }}
 
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: ${{ steps.apk.outputs.apk_path }}
+          files: |
+            ${{ steps.apk.outputs.apk_r8 }}
+            ${{ steps.apk.outputs.apk_full }}
           name: VISION ${{ github.ref_name }}
           generate_release_notes: true
           make_latest: 'true'
@@ -83,6 +97,14 @@ jobs:
             ## VISION ${{ github.ref_name }}
 
             Native Android YouTube client built with Jetpack Compose, Media3 ExoPlayer, Hugeicons, and on-device NewPipeExtractor.
+
+            ### Downloads
+            - **`VISION-${{ github.ref_name }}.apk`** *(~5 MB, R8-optimized — recommended, fastest install)*
+            - **`VISION-${{ github.ref_name }}-unminified.apk`** *(~20 MB, uncompressed/no R8 — for comparison & testing)*
+
+            Both APKs share the exact same `CN=VISION` release signature and update smoothly over `v0.1.3+`.
+
+            > **OnePlus / OxygenOS tip:** If scrolling feels capped at 60 Hz, check **Settings → Display & brightness → Screen refresh rate → App-specific refresh rate → VISION → 120 Hz**.
 
             ### Highlights
             - Cinematic Home with `50%` full-bleed Hero (`1:1` YouTube Music artwork fallback) and dynamic YouTube filter pills (`All` default)
@@ -92,5 +114,5 @@ jobs:
             - Description sheet with clickable timestamps & URLs, Comments with replies, and synced LRCLIB lyrics
             - Channel Profiles, Subscriptions tab, live Search with always-visible Recent Searches, and preserved tab state
             - Fail-fast HTTP 403/410/416 recovery with client rotation and mid-playback stall watchdog
-
-            > **Note:** If upgrading from a locally built debug-signed APK, uninstall the previous build once before installing this release APK.
+            - System Control Panel, Lock Screen & Samsung One UI Now Bar playback controls
+            - Eliminated mini-player morph recomposition and pill-scroll jitter
