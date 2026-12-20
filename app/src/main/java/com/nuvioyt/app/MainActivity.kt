@@ -1,0 +1,469 @@
+package com.nuvioyt.app
+
+import android.app.PictureInPictureParams
+import android.content.res.Configuration
+import android.os.Bundle
+import android.util.Rational
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
+import com.nuvioyt.app.data.AppSettingsStore
+import com.nuvioyt.app.data.ChannelNavRequest
+import com.nuvioyt.app.data.TasteStore
+import com.nuvioyt.app.data.YouTubeCookieStore
+import com.nuvioyt.app.player.PlayerBridge
+import com.nuvioyt.app.player.PlayerHost
+import com.nuvioyt.app.ui.components.VisionIcons
+import com.nuvioyt.app.ui.nuvio.components.NuvioFloatingBottomSheet
+import com.nuvioyt.app.ui.nuvio.components.NuvioSheetActionRow
+import com.nuvioyt.app.ui.nuvio.components.NuvioSheetDivider
+import com.nuvioyt.app.ui.nuvio.jelly.FloatingNavigationBar
+import com.nuvioyt.app.ui.nuvio.jelly.FloatingNavigationItem
+import com.nuvioyt.app.ui.nuvio.jelly.rememberNuvioNavBarScrollState
+import com.nuvioyt.app.ui.nuvio.theme.NuvioTheme
+import com.nuvioyt.app.ui.nuvio.theme.nuvioPalette
+import com.nuvioyt.app.ui.screens.ChannelScreen
+import com.nuvioyt.app.ui.screens.HomeScreen
+import com.nuvioyt.app.ui.screens.LibraryScreen
+import com.nuvioyt.app.ui.screens.PlayerScreen
+import com.nuvioyt.app.ui.screens.SearchScreen
+import com.nuvioyt.app.ui.screens.SettingsScreen
+import com.nuvioyt.app.ui.screens.SubscriptionsScreen
+import com.nuvioyt.app.ui.screens.YouTubeLoginScreen
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.hazeSource
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+class MainActivity : ComponentActivity() {
+    private var isInPipState by mutableStateOf(false)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
+        super.onCreate(savedInstanceState)
+        setContent {
+            val settings by AppSettingsStore.state.collectAsState()
+            NuvioTheme(preset = settings.preset, amoled = settings.amoledBlack) {
+                NuvioYTAppRoot(isInPip = isInPipState)
+            }
+        }
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        if (PlayerBridge.isActivelyPlaying()) {
+            val params = PictureInPictureParams.Builder()
+                .setAspectRatio(Rational(16, 9))
+                .build()
+            runCatching { enterPictureInPictureMode(params) }
+        }
+    }
+
+    override fun onPictureInPictureModeChanged(
+        isInPictureInPictureMode: Boolean,
+        newConfig: Configuration,
+    ) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        isInPipState = isInPictureInPictureMode
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun NuvioYTAppRoot(isInPip: Boolean) {
+    val context = LocalContext.current
+    val palette = MaterialTheme.nuvioPalette
+    var activeTab by remember { mutableIntStateOf(0) } // 0=Home, 1=Search, 2=Subs, 3=Library
+    var visitedTabs by remember { mutableStateOf(setOf(0)) }
+    var showProfileModal by remember { mutableStateOf(false) }
+    var showSettings by remember { mutableStateOf(false) }
+    var showYouTubeLogin by remember { mutableStateOf(false) }
+    var activeChannel by remember { mutableStateOf<ChannelNavRequest?>(null) }
+    var lastRenderedChannel by remember { mutableStateOf<ChannelNavRequest?>(null) }
+    if (activeChannel != null) lastRenderedChannel = activeChannel
+    var subscriptionsVersion by remember { mutableIntStateOf(0) }
+    val ytConnected by YouTubeCookieStore.isConnected.collectAsState()
+    val ytStatus by YouTubeCookieStore.lastStatus.collectAsState()
+    var feeds by remember { mutableStateOf<TasteStore.FeedData?>(null) }
+    var isLoadingFeeds by remember { mutableStateOf(true) }
+    var libraryRefreshToken by remember { mutableIntStateOf(0) }
+    var playerExpandFraction by remember { mutableFloatStateOf(0f) }
+
+    val hazeState = remember { HazeState() }
+    val navBarScrollState = rememberNuvioNavBarScrollState()
+    val scope = rememberCoroutineScope()
+
+    val playerHost = remember {
+        PlayerHost(
+            context = context.applicationContext,
+            scope = scope,
+            onLibraryChanged = { libraryRefreshToken++ },
+        )
+    }
+
+    DisposableEffect(playerHost) {
+        onDispose { playerHost.dispose() }
+    }
+
+    // Keep live progress ticking for full player + floating YouTube mini-player
+    LaunchedEffect(playerHost.hasActiveVideo) {
+        while (playerHost.hasActiveVideo) {
+            playerHost.refreshProgress()
+            delay(250L)
+        }
+        playerExpandFraction = 0f
+    }
+
+    fun loadFeeds(isRefresh: Boolean = false) {
+        isLoadingFeeds = true
+        scope.launch {
+            feeds = TasteStore.loadFeeds(isRefresh = isRefresh)
+            isLoadingFeeds = false
+        }
+    }
+
+    LaunchedEffect(Unit) { loadFeeds() }
+
+    val isPlayerExpanded = playerHost.hasActiveVideo && (!playerHost.isMinimized || isInPip)
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    LaunchedEffect(isPlayerExpanded, activeTab) {
+        if (isPlayerExpanded || activeTab != 1) {
+            focusManager.clearFocus()
+            keyboardController?.hide()
+        }
+    }
+
+    fun selectTab(index: Int) {
+        visitedTabs = visitedTabs + index
+        activeTab = index
+        navBarScrollState.expand()
+    }
+
+    val navAlpha = if (playerHost.hasActiveVideo) (1f - playerExpandFraction * 1.4f).coerceIn(0f, 1f) else 1f
+    val showNavbar = !isInPip && !showSettings && !showYouTubeLogin && activeChannel == null && navAlpha > 0.02f
+
+    Box(modifier = Modifier.fillMaxSize().background(palette.background)) {
+        if (!isInPip) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .nestedScroll(navBarScrollState.nestedScrollConnection)
+                    .hazeSource(state = hazeState),
+            ) {
+                // Keep each visited tab alive in-place (zero GPU overdraw when hidden) so switching
+                // tabs never refreshes Home, resets Hero art, drops scroll position, or loses Search/Subs state!
+                Box(modifier = Modifier.fillMaxSize()) {
+                    if (0 in visitedTabs) {
+                        val isActive = activeTab == 0
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .zIndex(if (isActive) 1f else 0f)
+                                .drawWithContent { if (isActive) drawContent() }
+                                .then(if (!isActive) Modifier.clearAndSetSemantics {} else Modifier),
+                        ) {
+                            HomeScreen(
+                                feeds = feeds,
+                                isLoading = isLoadingFeeds,
+                                onRefresh = { loadFeeds(isRefresh = true) },
+                                onProfileClick = { showProfileModal = true },
+                                onPlayVideo = { playerHost.openVideo(it) },
+                                onOpenChannel = { activeChannel = it },
+                            )
+                        }
+                    }
+                    if (1 in visitedTabs) {
+                        val isActive = activeTab == 1
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .zIndex(if (isActive) 1f else 0f)
+                                .drawWithContent { if (isActive) drawContent() }
+                                .then(if (!isActive) Modifier.clearAndSetSemantics {} else Modifier),
+                        ) {
+                            SearchScreen(
+                                feeds = feeds,
+                                onPlayVideo = { playerHost.openVideo(it) },
+                                onOpenChannel = { activeChannel = it },
+                            )
+                        }
+                    }
+                    if (2 in visitedTabs) {
+                        val isActive = activeTab == 2
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .zIndex(if (isActive) 1f else 0f)
+                                .drawWithContent { if (isActive) drawContent() }
+                                .then(if (!isActive) Modifier.clearAndSetSemantics {} else Modifier),
+                        ) {
+                            SubscriptionsScreen(
+                                refreshToken = subscriptionsVersion,
+                                onPlayVideo = { playerHost.openVideo(it) },
+                                onOpenChannel = { activeChannel = it },
+                                onExploreClick = { selectTab(1) },
+                            )
+                        }
+                    }
+                    if (3 in visitedTabs) {
+                        val isActive = activeTab == 3
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .zIndex(if (isActive) 1f else 0f)
+                                .drawWithContent { if (isActive) drawContent() }
+                                .then(if (!isActive) Modifier.clearAndSetSemantics {} else Modifier),
+                        ) {
+                            LibraryScreen(
+                                refreshToken = libraryRefreshToken,
+                                onCleared = { libraryRefreshToken++ },
+                                onPlayVideo = { playerHost.openVideo(it) },
+                                onOpenChannel = { activeChannel = it },
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (showNavbar) {
+                FloatingNavigationBar(
+                    items = listOf(
+                        FloatingNavigationItem(
+                            label = "Home",
+                            icon = VisionIcons.Home,
+                            selected = activeTab == 0,
+                            onClick = { selectTab(0) },
+                        ),
+                        FloatingNavigationItem(
+                            label = "Search",
+                            icon = VisionIcons.Search,
+                            selected = activeTab == 1,
+                            onClick = { selectTab(1) },
+                        ),
+                        FloatingNavigationItem(
+                            label = "Subs",
+                            icon = VisionIcons.Feed,
+                            selected = activeTab == 2,
+                            onClick = { selectTab(2) },
+                        ),
+                        FloatingNavigationItem(
+                            label = "Library",
+                            icon = VisionIcons.Library,
+                            selected = activeTab == 3,
+                            onClick = { selectTab(3) },
+                        ),
+                    ),
+                    scrollState = navBarScrollState,
+                    hazeState = hazeState,
+                    accentColor = palette.accent,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .graphicsLayer { alpha = navAlpha },
+                )
+            }
+
+            if (showProfileModal) {
+                val profile = remember(libraryRefreshToken) { TasteStore.profile }
+                NuvioFloatingBottomSheet(
+                    onDismissRequest = { showProfileModal = false },
+                    sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 12.dp)) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(CircleShape)
+                                    .background(palette.surfaceCard)
+                                    .border(0.5.dp, palette.borderStrong, CircleShape),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = VisionIcons.Profile,
+                                    contentDescription = null,
+                                    tint = palette.textPrimary,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (ytConnected) "YouTube connected" else "Local profile",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = palette.textPrimary,
+                                )
+                                Text(
+                                    text = if (ytConnected && !ytStatus.isNullOrBlank()) {
+                                        "$ytStatus · ${profile.history.size} watched"
+                                    } else {
+                                        "${profile.history.size} watched · ${profile.saved.size} saved · ${profile.likedIds.size} liked"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = palette.textMuted,
+                                )
+                            }
+                        }
+
+                        Spacer(Modifier.height(4.dp))
+                        NuvioSheetDivider()
+                        Spacer(Modifier.height(4.dp))
+
+                        NuvioSheetActionRow(
+                            title = if (ytConnected) "Reconnect YouTube account" else "Connect YouTube account",
+                            subtitle = if (ytConnected) {
+                                "Refresh read-only cookies for your Home feed"
+                            } else {
+                                "Optional WebView login (use secondary account)"
+                            },
+                            icon = VisionIcons.Account,
+                            showChevron = true,
+                            onClick = {
+                                showProfileModal = false
+                                showYouTubeLogin = true
+                            },
+                        )
+                        NuvioSheetActionRow(
+                            title = "Settings",
+                            subtitle = "Theme, playback, gestures and data",
+                            icon = VisionIcons.Settings,
+                            showChevron = true,
+                            onClick = {
+                                showProfileModal = false
+                                showSettings = true
+                            },
+                        )
+                        NuvioSheetActionRow(
+                            title = "Library",
+                            subtitle = "History, saved and liked videos",
+                            icon = VisionIcons.Library,
+                            onClick = {
+                                showProfileModal = false
+                                activeTab = 3
+                            },
+                        )
+                        NuvioSheetActionRow(
+                            title = "Refresh feed",
+                            subtitle = "Reload Home recommendations",
+                            icon = VisionIcons.Refresh,
+                            onClick = {
+                                showProfileModal = false
+                                loadFeeds(isRefresh = true)
+                            },
+                        )
+                    }
+                }
+            }
+
+            val navEasing = remember { CubicBezierEasing(0.2f, 0f, 0f, 1f) }
+            AnimatedVisibility(
+                visible = showSettings && !isPlayerExpanded && !showYouTubeLogin,
+                enter = slideInHorizontally(tween(260, easing = navEasing)) { it / 5 } + fadeIn(tween(220)),
+                exit = slideOutHorizontally(tween(220, easing = navEasing)) { it / 5 } + fadeOut(tween(180)),
+            ) {
+                SettingsScreen(
+                    refreshToken = libraryRefreshToken,
+                    onDataChanged = { libraryRefreshToken++ },
+                    onOpenYouTubeLogin = { showYouTubeLogin = true },
+                    onFeedSourceChanged = { loadFeeds(isRefresh = true) },
+                    onClose = { showSettings = false },
+                )
+            }
+
+            AnimatedVisibility(
+                visible = showYouTubeLogin && !isPlayerExpanded,
+                enter = slideInHorizontally(tween(260, easing = navEasing)) { it / 5 } + fadeIn(tween(220)),
+                exit = slideOutHorizontally(tween(220, easing = navEasing)) { it / 5 } + fadeOut(tween(180)),
+            ) {
+                YouTubeLoginScreen(
+                    onConnected = {
+                        showYouTubeLogin = false
+                        AppSettingsStore.update { it.copy(useCookieFeed = true) }
+                        loadFeeds(isRefresh = false)
+                    },
+                    onClose = { showYouTubeLogin = false },
+                )
+            }
+            AnimatedVisibility(
+                visible = activeChannel != null && !isPlayerExpanded && !showSettings && !showYouTubeLogin,
+                enter = slideInHorizontally(tween(300, easing = navEasing)) { (it * 0.35f).toInt() } + fadeIn(tween(240)),
+                exit = slideOutHorizontally(tween(240, easing = navEasing)) { (it * 0.35f).toInt() } + fadeOut(tween(180)),
+            ) {
+                lastRenderedChannel?.let { req ->
+                    ChannelScreen(
+                        request = req,
+                        onPlayVideo = { playerHost.openVideo(it) },
+                        onSubscriptionsChanged = { subscriptionsVersion++ },
+                        onClose = { activeChannel = null },
+                    )
+                }
+            }
+        }
+
+        // Single unified live-video morph layer (full player <-> YouTube floating mini-player <-> PiP)
+        if (playerHost.hasActiveVideo) {
+            PlayerScreen(
+                host = playerHost,
+                isInPip = isInPip,
+                showNavbarBehindMini = !showSettings && !showYouTubeLogin && activeChannel == null,
+                subscriptionsVersion = subscriptionsVersion,
+                onOpenChannel = { activeChannel = it },
+                onSubscriptionsChanged = { subscriptionsVersion++ },
+                onExpandFractionChanged = { playerExpandFraction = it },
+            )
+        }
+    }
+}

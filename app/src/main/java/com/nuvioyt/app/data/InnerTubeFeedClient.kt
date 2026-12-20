@@ -1,0 +1,635 @@
+package com.nuvioyt.app.data
+
+import android.util.Log
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+
+data class HomeChip(
+    val id: String,
+    val label: String,
+    val continuationToken: String? = null,
+    val isAll: Boolean = false,
+)
+
+/**
+ * Lightweight, read-only InnerTube browse client for personalized YouTube Home (`FEwhat_to_watch`)
+ * and Subscriptions (`FEsubscriptions`) feeds using the user's optional WebView session cookies.
+ *
+ * Playback URLs NEVER use these cookies — streaming stays logged-out through YouTubeEngine.
+ */
+object InnerTubeFeedClient {
+    private const val TAG = "VisionFeed"
+    private const val ORIGIN = "https://www.youtube.com"
+    private const val BROWSE_ENDPOINT = "https://www.youtube.com/youtubei/v1/browse"
+    private const val DEFAULT_CLIENT_VERSION = "2.20250214.01.00"
+    private const val CONFIG_TTL_MS = 6L * 60L * 60L * 1000L
+
+    private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
+    private val json = Json { ignoreUnknownKeys = true }
+
+    private data class WebClientConfig(
+        val apiKey: String,
+        val clientVersion: String,
+        val fetchedAtMs: Long,
+    )
+
+    @Volatile
+    private var cachedConfig: WebClientConfig? = null
+
+    @Volatile
+    private var lastContinuationToken: String? = null
+
+    @Volatile
+    private var seenHomeIds: Set<String> = emptySet()
+
+    @Volatile
+    private var lastHeroId: String? = null
+
+    private val _homeChips = MutableStateFlow<List<HomeChip>>(emptyList())
+    val homeChips: StateFlow<List<HomeChip>> = _homeChips.asStateFlow()
+
+    private val homeChipCache = HashMap<String, Pair<Long, List<VideoItem>>>()
+    private const val CHIP_CACHE_TTL_MS = 3L * 60L * 1000L
+
+    fun setLastHeroId(id: String?) { lastHeroId = id }
+
+    fun clearHomeChips() {
+        _homeChips.value = emptyList()
+        homeChipCache.clear()
+    }
+
+    /** Fetches videos for a real YouTube Home `feedFilterChipBarRenderer` chip continuation token. */
+    suspend fun fetchHomeChipFeed(chip: HomeChip): List<VideoItem> = withContext(Dispatchers.IO) {
+        val token = chip.continuationToken?.takeIf { it.isNotBlank() } ?: return@withContext emptyList()
+        if (!YouTubeCookieStore.isConnected.value) return@withContext emptyList()
+        homeChipCache[chip.id]?.let { (ts, items) ->
+            if (System.currentTimeMillis() - ts < CHIP_CACHE_TTL_MS && items.isNotEmpty()) {
+                return@withContext items
+            }
+        }
+        val cookies = YouTubeCookieStore.cookieHeader()
+        val authHeader = YouTubeCookieStore.buildSapisidAuthHeader(ORIGIN) ?: return@withContext emptyList()
+        val cfg = fetchWebClientConfig(cookies)
+        val endpoint = if (cfg.apiKey.isNotBlank()) "$BROWSE_ENDPOINT?key=${cfg.apiKey}" else BROWSE_ENDPOINT
+
+        fun runChip(cont: String): JsonObject? {
+            val bodyJson = buildJsonObject {
+                put("continuation", cont)
+                put("context", buildJsonObject {
+                    put("client", buildJsonObject {
+                        put("clientName", "WEB")
+                        put("clientVersion", cfg.clientVersion)
+                        put("hl", "en")
+                        put("gl", "IN")
+                    })
+                })
+            }.toString()
+            val req = Request.Builder()
+                .url(endpoint)
+                .post(bodyJson.toRequestBody(JSON_MEDIA))
+                .header("User-Agent", YT_USER_AGENT)
+                .header("Cookie", cookies)
+                .header("Authorization", authHeader)
+                .header("Origin", ORIGIN)
+                .header("Referer", "$ORIGIN/")
+                .header("X-Origin", ORIGIN)
+                .header("X-Youtube-Client-Name", "1")
+                .header("X-Youtube-Client-Version", cfg.clientVersion)
+                .header("Accept", "application/json")
+                .build()
+            return YouTubeEngine.httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    Log.w(TAG, "Home chip '${chip.label}' HTTP ${resp.code}")
+                    return@use null
+                }
+                json.parseToJsonElement(resp.body.string()) as? JsonObject
+            }
+        }
+
+        runCatching {
+            val collected = LinkedHashMap<String, VideoItem>()
+            val first = runChip(token) ?: return@withContext emptyList()
+            collectVideos(first, collected)
+            val next = findContinuationToken(first)
+            if (collected.size < 25 && !next.isNullOrBlank()) {
+                runChip(next)?.let { collectVideos(it, collected) }
+            }
+            val list = collected.values.filter { !it.isLive }.toList()
+            Log.d(TAG, "Home chip '${chip.label}' fetched ${list.size} videos")
+            if (list.isNotEmpty()) {
+                homeChipCache[chip.id] = System.currentTimeMillis() to list
+            }
+            list
+        }.getOrElse { err ->
+            Log.w(TAG, "Home chip '${chip.label}' failed: ${err.message}")
+            emptyList()
+        }
+    }
+
+    private fun extractHomeChips(root: JsonObject): List<HomeChip> {
+        val bar = findFeedFilterChipBar(root)
+        if (bar == null) {
+            Log.w(TAG, "No feedFilterChipBarRenderer/chipCloudRenderer found in Home response")
+            return emptyList()
+        }
+        val chipsArr = (bar["contents"] as? JsonArray) ?: (bar["chips"] as? JsonArray)
+        if (chipsArr == null) {
+            Log.w(TAG, "Chip bar had neither 'contents' nor 'chips' (keys=${bar.keys})")
+            return emptyList()
+        }
+        val out = ArrayList<HomeChip>()
+        val seen = HashSet<String>()
+        chipsArr.forEachIndexed { idx, el ->
+            val r = (el as? JsonObject)?.get("chipCloudChipRenderer") as? JsonObject ?: return@forEachIndexed
+            val label = readText(r["text"]).trim()
+            if (label.isBlank() || label.equals("Custom feed", ignoreCase = true) || !seen.add(label.lowercase())) return@forEachIndexed
+            val token = findContinuationToken(r["navigationEndpoint"])
+            val isAll = label.equals("All", ignoreCase = true) || (idx == 0 && token.isNullOrBlank())
+            if (!isAll && token.isNullOrBlank()) return@forEachIndexed
+            out.add(
+                HomeChip(
+                    id = "home_${idx}_${label.lowercase().replace(Regex("[^a-z0-9]+"), "_")}",
+                    label = label,
+                    continuationToken = token,
+                    isAll = isAll,
+                ),
+            )
+        }
+        val ordered = out.firstOrNull { it.isAll }?.let { allChip ->
+            listOf(allChip) + out.filterNot { it === allChip }
+        } ?: out
+        Log.d(TAG, "Parsed ${ordered.size} Home chips from ${chipsArr.size} raw entries")
+        return ordered
+    }
+
+    private fun findFeedFilterChipBar(node: JsonElement): JsonObject? {
+        return when (node) {
+            is JsonObject -> {
+                (node["feedFilterChipBarRenderer"] as? JsonObject)?.let { return it }
+                (node["chipCloudRenderer"] as? JsonObject)?.let { return it }
+                for ((k, v) in node) {
+                    if (k == "videoRenderer" || k == "richItemRenderer") continue
+                    findFeedFilterChipBar(v)?.let { return it }
+                }
+                null
+            }
+            is JsonArray -> {
+                for (el in node) findFeedFilterChipBar(el)?.let { return it }
+                null
+            }
+            else -> null
+        }
+    }
+
+    fun markSeen(ids: Collection<String>) {
+        seenHomeIds = (seenHomeIds + ids).toList().takeLast(200).toSet()
+    }
+
+    suspend fun fetchHomeFeed(isRefresh: Boolean = false): List<VideoItem> =
+        fetchBrowseFeed(browseId = "FEwhat_to_watch", label = "Home", isRefresh = isRefresh)
+
+    suspend fun fetchSubscriptionsFeed(): List<VideoItem> =
+        fetchBrowseFeed(browseId = "FEsubscriptions", label = "Subscriptions", isRefresh = false)
+
+    private suspend fun fetchBrowseFeed(
+        browseId: String,
+        label: String,
+        isRefresh: Boolean,
+    ): List<VideoItem> =
+        withContext(Dispatchers.IO) {
+            if (!YouTubeCookieStore.isConnected.value) return@withContext emptyList()
+            val cookies = YouTubeCookieStore.cookieHeader()
+            val authHeader = YouTubeCookieStore.buildSapisidAuthHeader(ORIGIN)
+            if (cookies.isBlank() || authHeader == null) {
+                YouTubeCookieStore.setStatus("Session missing — please sign in again")
+                return@withContext emptyList()
+            }
+
+            val cfg = fetchWebClientConfig(cookies)
+            val endpoint = if (cfg.apiKey.isNotBlank()) "$BROWSE_ENDPOINT?key=${cfg.apiKey}" else BROWSE_ENDPOINT
+
+            // On refresh of Home, try using the previous continuation token first to deliver genuinely fresh videos!
+            val startContinuation = if (isRefresh && browseId == "FEwhat_to_watch") lastContinuationToken else null
+
+            fun executeBrowse(continuation: String?): JsonObject? {
+                val bodyJson = buildJsonObject {
+                    if (continuation != null) {
+                        put("continuation", continuation)
+                    } else {
+                        put("browseId", browseId)
+                    }
+                    put("context", buildJsonObject {
+                        put("client", buildJsonObject {
+                            put("clientName", "WEB")
+                            put("clientVersion", cfg.clientVersion)
+                            put("hl", "en")
+                            put("gl", "IN")
+                        })
+                    })
+                }.toString()
+
+                val request = Request.Builder()
+                    .url(endpoint)
+                    .post(bodyJson.toRequestBody(JSON_MEDIA))
+                    .header("User-Agent", YT_USER_AGENT)
+                    .header("Cookie", cookies)
+                    .header("Authorization", authHeader)
+                    .header("Origin", ORIGIN)
+                    .header("Referer", "$ORIGIN/")
+                    .header("X-Origin", ORIGIN)
+                    .header("X-Youtube-Client-Name", "1")
+                    .header("X-Youtube-Client-Version", cfg.clientVersion)
+                    .header("Accept", "application/json")
+                    .build()
+
+                return YouTubeEngine.httpClient.newCall(request).execute().use { resp ->
+                    if (resp.code == 401 || resp.code == 403) {
+                        Log.w(TAG, "$label browse HTTP ${resp.code} — cookies expired")
+                        YouTubeCookieStore.setStatus("Session expired — sign in again")
+                        return null
+                    }
+                    if (!resp.isSuccessful) {
+                        Log.w(TAG, "$label browse failed HTTP ${resp.code}")
+                        YouTubeCookieStore.setStatus("Feed error (HTTP ${resp.code})")
+                        return null
+                    }
+                    val root = json.parseToJsonElement(resp.body.string()) as? JsonObject ?: return null
+                    val loggedOut = root["responseContext"]?.jsonObject
+                        ?.get("mainAppWebResponseContext")?.jsonObject
+                        ?.get("loggedOut")?.jsonPrimitive?.contentOrNull == "true"
+                    if (loggedOut) {
+                        Log.w(TAG, "$label browse returned loggedOut=true")
+                        YouTubeCookieStore.setStatus("Signed out — sign in again")
+                        return null
+                    }
+                    root
+                }
+            }
+
+            runCatching {
+                val collected = LinkedHashMap<String, VideoItem>()
+                var root = executeBrowse(startContinuation)
+                if (root == null && startContinuation != null) {
+                    // Continuation expired — fall back to a fresh top-level browse
+                    lastContinuationToken = null
+                    root = executeBrowse(null)
+                }
+                if (root == null) return@withContext emptyList()
+
+                collectVideos(root, collected)
+                if (browseId == "FEwhat_to_watch" && (startContinuation == null || _homeChips.value.isEmpty())) {
+                    val extractedChips = extractHomeChips(root)
+                    if (extractedChips.size >= 2) {
+                        _homeChips.value = extractedChips
+                        homeChipCache.clear()
+                        Log.d(TAG, "Extracted ${extractedChips.size} real YouTube Home chips: ${extractedChips.joinToString { it.label }}")
+                    }
+                }
+                var nextToken = findContinuationToken(root)
+
+                // Follow up to 2 continuation pages so Home pulls deep fresh inventory (45–70 items)
+                var pageCount = 1
+                while (collected.size < 50 && pageCount < 3 && !nextToken.isNullOrBlank()) {
+                    val page = executeBrowse(nextToken) ?: break
+                    collectVideos(page, collected)
+                    nextToken = findContinuationToken(page)
+                    pageCount++
+                }
+
+                if (browseId == "FEwhat_to_watch") {
+                    lastContinuationToken = nextToken
+                }
+
+                val rawItems = collected.values.filter { !it.isLive }.toList()
+                val items = if (browseId == "FEwhat_to_watch" && rawItems.size > 4) {
+                    // Always put unseen videos FIRST (both on launch and pull-to-refresh!)
+                    val unseen = rawItems.filterNot { it.id in seenHomeIds }.shuffled()
+                    val seen = rawItems.filter { it.id in seenHomeIds }.shuffled()
+                    // Never lock the exact same video at position #0 twice in a row
+                    val rotated = (unseen + seen).let { list ->
+                        if (lastHeroId != null && list.firstOrNull()?.id == lastHeroId && list.size > 1) {
+                            list.drop(1) + list.first()
+                        } else list
+                    }
+                    rotated.take(45)
+                } else {
+                    rawItems.take(45)
+                }
+                if (browseId == "FEwhat_to_watch") {
+                    // Remember the top batch across launches/refreshes via TasteStore
+                    seenHomeIds = (seenHomeIds + items.take(20).map { it.id }).toList().takeLast(200).toSet()
+                }
+                Log.d(TAG, "Fetched ${items.size} items from YouTube $label feed (refresh=$isRefresh, pages=$pageCount, cont=${!nextToken.isNullOrBlank()})")
+                if (items.isNotEmpty()) {
+                    YouTubeCookieStore.setStatus("Synced · ${items.size} videos")
+                }
+                items
+            }.getOrElse { err ->
+                Log.w(TAG, "Failed to fetch $label feed: ${err.message}")
+                YouTubeCookieStore.setStatus("Could not reach YouTube")
+                emptyList()
+            }
+        }
+
+    internal fun parseVideos(node: JsonElement): List<VideoItem> {
+        val out = LinkedHashMap<String, VideoItem>()
+        collectVideos(node, out)
+        return out.values.filter { !it.isLive }.toList()
+    }
+
+    internal fun findNextContinuation(node: JsonElement?): String? = findContinuationToken(node)
+
+    internal suspend fun getClientConfig(cookies: String?): Pair<String, String> = withContext(Dispatchers.IO) {
+        val cfg = fetchWebClientConfig(cookies.orEmpty())
+        cfg.apiKey to cfg.clientVersion
+    }
+
+    private fun findContinuationToken(node: JsonElement?): String? {
+        if (node == null) return null
+        return when (node) {
+            is JsonObject -> {
+                val cc = node["continuationCommand"] as? JsonObject
+                val token = cc?.get("token")?.jsonPrimitive?.contentOrNull
+                if (!token.isNullOrBlank() && token.length > 20) return token
+                for ((_, v) in node) {
+                    val found = findContinuationToken(v)
+                    if (found != null) return found
+                }
+                null
+            }
+            is JsonArray -> {
+                for (el in node) {
+                    val found = findContinuationToken(el)
+                    if (found != null) return found
+                }
+                null
+            }
+            else -> null
+        }
+    }
+
+    private fun fetchWebClientConfig(cookies: String): WebClientConfig {
+        val existing = cachedConfig
+        if (existing != null && System.currentTimeMillis() - existing.fetchedAtMs < CONFIG_TTL_MS) {
+            return existing
+        }
+        val fetched = runCatching {
+            val reqBuilder = Request.Builder()
+                .url("$ORIGIN/?hl=en&gl=IN")
+                .header("User-Agent", YT_USER_AGENT)
+                .header("Accept-Language", "en-US,en;q=0.9")
+            if (cookies.isNotBlank()) {
+                reqBuilder.header("Cookie", cookies)
+            }
+            YouTubeEngine.httpClient.newCall(reqBuilder.build()).execute().use { resp ->
+                val html = resp.body.string()
+                val key = Regex(""""INNERTUBE_API_KEY"\s*:\s*"([^"]+)"""").find(html)?.groupValues?.get(1).orEmpty()
+                val ver = Regex(""""INNERTUBE_CLIENT_VERSION"\s*:\s*"([^"]+)"""").find(html)?.groupValues?.get(1)
+                    ?: DEFAULT_CLIENT_VERSION
+                WebClientConfig(key, ver, System.currentTimeMillis())
+            }
+        }.getOrElse {
+            WebClientConfig("", DEFAULT_CLIENT_VERSION, System.currentTimeMillis())
+        }
+        cachedConfig = fetched
+        return fetched
+    }
+
+    private fun collectVideos(node: JsonElement, out: LinkedHashMap<String, VideoItem>) {
+        when (node) {
+            is JsonObject -> {
+                val vr = node["videoRenderer"] as? JsonObject
+                if (vr != null) {
+                    parseVideoRenderer(vr)?.let { out.putIfAbsent(it.id, it) }
+                }
+                val cvr = node["compactVideoRenderer"] as? JsonObject
+                if (cvr != null) {
+                    parseVideoRenderer(cvr)?.let { out.putIfAbsent(it.id, it) }
+                }
+                val lockup = node["lockupViewModel"] as? JsonObject
+                if (lockup != null) {
+                    parseLockupViewModel(lockup)?.let { out.putIfAbsent(it.id, it) }
+                }
+                for ((k, v) in node) {
+                    if (k == "videoRenderer" || k == "compactVideoRenderer" || k == "lockupViewModel") continue
+                    if (k == "reelItemRenderer" || k == "shortsLockupViewModel" || k == "reelShelfRenderer") continue
+                    collectVideos(v, out)
+                }
+            }
+            is JsonArray -> {
+                for (el in node) collectVideos(el, out)
+            }
+            else -> Unit
+        }
+    }
+
+    private fun parseVideoRenderer(vr: JsonObject): VideoItem? {
+        val id = vr["videoId"]?.jsonPrimitive?.contentOrNull?.takeIf { it.length == 11 } ?: return null
+        val title = readText(vr["title"]).ifBlank { return null }
+        val author = readText(vr["ownerText"]).ifBlank { readText(vr["longBylineText"]) }.ifBlank { readText(vr["shortBylineText"]) }
+        val lengthText = readText(vr["lengthText"])
+        val badges = vr["badges"]?.toString().orEmpty()
+        val isLive = badges.contains("LIVE_NOW") ||
+            vr["thumbnailOverlays"]?.toString().orEmpty().contains("\"LIVE\"") ||
+            lengthText.equals("LIVE", ignoreCase = true)
+        if (isLive) return null
+        val durationSec = parseDuration(lengthText)
+        if (AppSettingsStore.current.skipShortsInFeed && durationSec in 1..60) {
+            // Skip Shorts-length entries so Home stays crisp full-length videos & songs
+            return null
+        }
+        val thumb = extractBestThumbnail(vr["thumbnail"])
+            ?: "https://i.ytimg.com/vi/$id/hqdefault.jpg"
+        val avatar = extractBestThumbnail(
+            vr["channelThumbnailSupportedRenderers"]?.jsonObject
+                ?.get("channelThumbnailWithLinkRenderer")?.jsonObject
+                ?.get("thumbnail")
+        ).orEmpty()
+        val channelBrowseId = vr["ownerText"]?.jsonObject?.get("runs")?.jsonArray
+            ?.firstOrNull()?.jsonObject?.get("navigationEndpoint")?.jsonObject
+            ?.get("browseEndpoint")?.jsonObject?.get("browseId")?.jsonPrimitive?.contentOrNull
+            ?: vr["longBylineText"]?.jsonObject?.get("runs")?.jsonArray
+                ?.firstOrNull()?.jsonObject?.get("navigationEndpoint")?.jsonObject
+                ?.get("browseEndpoint")?.jsonObject?.get("browseId")?.jsonPrimitive?.contentOrNull
+            ?: vr["channelThumbnailSupportedRenderers"]?.jsonObject
+                ?.get("channelThumbnailWithLinkRenderer")?.jsonObject
+                ?.get("navigationEndpoint")?.jsonObject
+                ?.get("browseEndpoint")?.jsonObject?.get("browseId")?.jsonPrimitive?.contentOrNull
+        val uploaderUrl = if (!channelBrowseId.isNullOrBlank()) {
+            "https://www.youtube.com/channel/$channelBrowseId"
+        } else ""
+        val views = parseViews(readText(vr["viewCountText"]).ifBlank { readText(vr["shortViewCountText"]) })
+        val uploadedText = readText(vr["publishedTimeText"])
+        return VideoItem(
+            id = id,
+            title = title,
+            author = author,
+            thumbnail = thumb,
+            uploaderAvatar = avatar,
+            uploaderUrl = uploaderUrl,
+            views = views,
+            durationSec = durationSec,
+            uploadedText = uploadedText,
+            isLive = false,
+        )
+    }
+
+    private fun parseLockupViewModel(lockup: JsonObject): VideoItem? {
+        val id = lockup["contentId"]?.jsonPrimitive?.contentOrNull?.takeIf { it.length == 11 } ?: return null
+        val meta = lockup["metadata"]?.jsonObject?.get("lockupMetadataViewModel")?.jsonObject ?: return null
+        val title = meta["title"]?.jsonObject?.get("content")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+            ?: return null
+        val rows = meta["metadata"]?.jsonObject
+            ?.get("contentMetadataViewModel")?.jsonObject
+            ?.get("metadataRows")?.jsonArray
+        var author = ""
+        var viewsText = ""
+        var uploaded = ""
+        rows?.forEachIndexed { rowIdx, rowEl ->
+            val parts = rowEl.jsonObject["metadataParts"]?.jsonArray ?: return@forEachIndexed
+            if (rowIdx == 0) {
+                author = parts.firstOrNull()?.jsonObject?.get("text")?.jsonObject?.get("content")?.jsonPrimitive?.contentOrNull.orEmpty()
+            } else {
+                parts.forEach { p ->
+                    val txt = p.jsonObject["text"]?.jsonObject?.get("content")?.jsonPrimitive?.contentOrNull.orEmpty()
+                    if (txt.contains("view", ignoreCase = true)) viewsText = txt
+                    else if (txt.contains("ago", ignoreCase = true) || txt.contains("streamed", ignoreCase = true)) uploaded = txt
+                }
+            }
+        }
+        val imageObj = lockup["contentImage"]?.jsonObject
+            ?.get("thumbnailViewModel")?.jsonObject
+        val thumb = imageObj?.get("image")?.jsonObject?.get("sources")?.jsonArray
+            ?.lastOrNull()?.jsonObject?.get("url")?.jsonPrimitive?.contentOrNull
+            ?: "https://i.ytimg.com/vi/$id/hqdefault.jpg"
+        val avatar = meta["image"]?.jsonObject
+            ?.get("decoratedAvatarViewModel")?.jsonObject
+            ?.get("avatar")?.jsonObject
+            ?.get("avatarViewModel")?.jsonObject
+            ?.get("image")?.jsonObject?.get("sources")?.jsonArray
+            ?.firstOrNull()?.jsonObject?.get("url")?.jsonPrimitive?.contentOrNull.orEmpty()
+        val browseId = findBrowseId(meta["image"])
+        val uploaderUrl = if (!browseId.isNullOrBlank() && browseId.startsWith("UC")) {
+            "https://www.youtube.com/channel/$browseId"
+        } else ""
+        val durationText = findFirstBadgeText(imageObj?.get("overlays"))
+        if (durationText.equals("LIVE", ignoreCase = true)) return null
+        val durationSec = parseDuration(durationText)
+        if (AppSettingsStore.current.skipShortsInFeed && durationSec in 1..60) return null
+        return VideoItem(
+            id = id,
+            title = title,
+            author = author,
+            thumbnail = thumb,
+            uploaderAvatar = avatar,
+            uploaderUrl = uploaderUrl,
+            views = parseViews(viewsText),
+            durationSec = durationSec,
+            uploadedText = uploaded,
+            isLive = false,
+        )
+    }
+
+    private fun findBrowseId(node: JsonElement?): String? {
+        if (node == null) return null
+        return when (node) {
+            is JsonObject -> {
+                val id = node["browseEndpoint"]?.jsonObject?.get("browseId")?.jsonPrimitive?.contentOrNull
+                if (!id.isNullOrBlank() && id.startsWith("UC")) return id
+                for ((_, v) in node) {
+                    val found = findBrowseId(v)
+                    if (found != null) return found
+                }
+                null
+            }
+            is JsonArray -> {
+                for (el in node) {
+                    val found = findBrowseId(el)
+                    if (found != null) return found
+                }
+                null
+            }
+            else -> null
+        }
+    }
+
+    private fun findFirstBadgeText(node: JsonElement?): String {
+        if (node == null) return ""
+        return when (node) {
+            is JsonObject -> {
+                val t = node["thumbnailBadgeViewModel"]?.jsonObject?.get("text")?.jsonPrimitive?.contentOrNull
+                if (!t.isNullOrBlank()) return t
+                for ((_, v) in node) {
+                    val found = findFirstBadgeText(v)
+                    if (found.isNotBlank()) return found
+                }
+                ""
+            }
+            is JsonArray -> {
+                for (el in node) {
+                    val found = findFirstBadgeText(el)
+                    if (found.isNotBlank()) return found
+                }
+                ""
+            }
+            else -> ""
+        }
+    }
+
+    private fun readText(el: JsonElement?): String {
+        val obj = el as? JsonObject ?: return ""
+        obj["simpleText"]?.jsonPrimitive?.contentOrNull?.let { return it }
+        val runs = obj["runs"] as? JsonArray ?: return ""
+        return buildString {
+            runs.forEach { r ->
+                (r as? JsonObject)?.get("text")?.jsonPrimitive?.contentOrNull?.let(::append)
+            }
+        }
+    }
+
+    private fun extractBestThumbnail(el: JsonElement?): String? {
+        val list = (el as? JsonObject)?.get("thumbnails") as? JsonArray ?: return null
+        return list.lastOrNull()?.jsonObject?.get("url")?.jsonPrimitive?.contentOrNull
+    }
+
+    private fun parseDuration(text: String): Long {
+        if (text.isBlank()) return 0L
+        val parts = text.trim().split(':').mapNotNull { it.toLongOrNull() }
+        return when (parts.size) {
+            3 -> parts[0] * 3600 + parts[1] * 60 + parts[2]
+            2 -> parts[0] * 60 + parts[1]
+            1 -> parts[0]
+            else -> 0L
+        }
+    }
+
+    private fun parseViews(text: String): Long {
+        if (text.isBlank()) return -1L
+        val clean = text.uppercase().replace(",", "").replace("VIEWS", "").replace("VIEW", "").trim()
+        val match = Regex("""([0-9.]+)\s*([KMB])?""").find(clean) ?: return -1L
+        val num = match.groupValues[1].toDoubleOrNull() ?: return -1L
+        val mult = when (match.groupValues[2]) {
+            "B" -> 1_000_000_000.0
+            "M" -> 1_000_000.0
+            "K" -> 1_000.0
+            else -> 1.0
+        }
+        return (num * mult).toLong()
+    }
+}

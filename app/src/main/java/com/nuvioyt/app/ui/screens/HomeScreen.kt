@@ -1,0 +1,577 @@
+package com.nuvioyt.app.ui.screens
+
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil3.compose.AsyncImage
+import com.nuvioyt.app.data.AppSettingsStore
+import com.nuvioyt.app.data.ChannelNavRequest
+import com.nuvioyt.app.data.HomeChip
+import com.nuvioyt.app.data.InnerTubeFeedClient
+import com.nuvioyt.app.data.TasteStore
+import com.nuvioyt.app.data.VideoItem
+import com.nuvioyt.app.data.YouTubeMusicArt
+import com.nuvioyt.app.ui.components.SmartCropResult
+import com.nuvioyt.app.ui.components.SmartThumbnailAnalyzer
+import com.nuvioyt.app.ui.components.VideoFeedCard
+import com.nuvioyt.app.ui.components.VisionIcons
+import com.nuvioyt.app.ui.components.VisionWordmark
+import com.nuvioyt.app.ui.nuvio.theme.NuvioRadius
+import com.nuvioyt.app.ui.nuvio.theme.NuvioSurfaceEdge
+import com.nuvioyt.app.ui.nuvio.theme.nuvioPalette
+
+/**
+ * Clean Cinematic Home screen:
+ * - Full-bleed edge-to-edge Hero thumbnail bleeding right behind the system status bar
+ * - Floating VISI∞™ wordmark + frosted circular Profile button overlaid at top
+ * - Ultra-clean Hero: NO title clutter, NO filter pills — just pure artwork + centered Play button
+ * - NuvioMobile rubber-band HeroStretchOverscroll on pull-down
+ * - Seamless vertical feed directly beneath the hero (thumbnail 1, thumbnail 2, ...)
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun HomeScreen(
+    feeds: TasteStore.FeedData?,
+    isLoading: Boolean,
+    onRefresh: () -> Unit,
+    onProfileClick: () -> Unit,
+    onPlayVideo: (VideoItem) -> Unit,
+    onOpenChannel: (ChannelNavRequest) -> Unit = {},
+) {
+    val settings by AppSettingsStore.state.collectAsState()
+    val palette = MaterialTheme.nuvioPalette
+    val listState = rememberLazyListState()
+    val density = LocalDensity.current
+
+    val videos = remember(feeds, settings.defaultHomeTab) {
+        when (settings.defaultHomeTab) {
+            "Bhojpuri" -> feeds?.bhojpuri.orEmpty()
+            "90s Jhankar" -> feeds?.jhankar.orEmpty()
+            "Arijit & Hindi" -> feeds?.arijit.orEmpty()
+            "Trending" -> feeds?.trending.orEmpty()
+            else -> feeds?.forYou.orEmpty()
+        }
+    }
+
+    // Resolve the top 1:1 music cover only when the feed's lead video actually changes
+    // (never re-runs or swaps artwork when navigating back to Home).
+    val leadVideoId = videos.firstOrNull()?.id
+    var resolvedHero by remember(leadVideoId, settings.useSquareMusicHero) {
+        mutableStateOf<Pair<VideoItem, String?>?>(videos.firstOrNull()?.let { it to null })
+    }
+    LaunchedEffect(leadVideoId, settings.useSquareMusicHero) {
+        if (videos.isNotEmpty() && settings.useSquareMusicHero) {
+            resolvedHero = YouTubeMusicArt.resolveHero(videos)
+        } else {
+            resolvedHero = videos.firstOrNull()?.let { it to null }
+        }
+    }
+    val heroVideo = resolvedHero?.first ?: videos.firstOrNull()
+    val heroSquareArt = resolvedHero?.second
+
+    // Dynamic YouTube Home filter pills (fetched directly from FEwhat_to_watch — zero hardcoded pills!)
+    val homeChips by InnerTubeFeedClient.homeChips.collectAsState()
+    var selectedChipId by remember { mutableStateOf<String?>(null) }
+    var chipVideos by remember { mutableStateOf<List<VideoItem>?>(null) }
+    var isLoadingChip by remember { mutableStateOf(false) }
+
+    LaunchedEffect(homeChips) {
+        if (homeChips.isEmpty()) {
+            selectedChipId = null
+            chipVideos = null
+        } else if (selectedChipId == null || homeChips.none { it.id == selectedChipId }) {
+            selectedChipId = homeChips.firstOrNull { it.isAll }?.id ?: homeChips.first().id
+            chipVideos = null
+        }
+    }
+
+    val activeChip = homeChips.firstOrNull { it.id == selectedChipId }
+    LaunchedEffect(activeChip?.id) {
+        val chip = activeChip
+        if (chip == null || chip.isAll) {
+            chipVideos = null
+            isLoadingChip = false
+            return@LaunchedEffect
+        }
+        isLoadingChip = true
+        val fetched = InnerTubeFeedClient.fetchHomeChipFeed(chip)
+        if (selectedChipId == chip.id) {
+            chipVideos = fetched
+            isLoadingChip = false
+        }
+    }
+
+    val baseFeedVideos = remember(videos, heroVideo?.id) {
+        if (heroVideo == null) emptyList() else videos.filterNot { it.id == heroVideo.id }
+    }
+    val feedVideos = remember(activeChip?.id, chipVideos, baseFeedVideos, heroVideo?.id) {
+        if (activeChip == null || activeChip.isAll) {
+            baseFeedVideos
+        } else {
+            chipVideos.orEmpty().filterNot { it.id == heroVideo?.id }
+        }
+    }
+
+    // Collapsing floating top header once scrolled past the hero (like YouTube)
+    var headerHeightPx by remember { mutableIntStateOf(0) }
+    var headerOffsetPx by remember { mutableFloatStateOf(0f) }
+
+    val pastHero by remember {
+        derivedStateOf { listState.firstVisibleItemIndex > 0 }
+    }
+
+    LaunchedEffect(pastHero) {
+        if (!pastHero) headerOffsetPx = 0f
+    }
+
+    val headerScrollConnection = remember(settings.collapseHeaderOnScroll) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (!settings.collapseHeaderOnScroll || headerHeightPx == 0) return Offset.Zero
+                if (listState.firstVisibleItemIndex == 0 && available.y < 0f) {
+                    // Stay pinned smoothly while still over the hero
+                    return Offset.Zero
+                }
+                headerOffsetPx = (headerOffsetPx + available.y).coerceIn(-headerHeightPx.toFloat(), 0f)
+                return Offset.Zero
+            }
+        }
+    }
+
+    LaunchedEffect(listState.isScrollInProgress, headerHeightPx, pastHero) {
+        if (!listState.isScrollInProgress && headerHeightPx > 0) {
+            val target = if (!pastHero || headerOffsetPx > -headerHeightPx / 2f) {
+                0f
+            } else {
+                -headerHeightPx.toFloat()
+            }
+            if (headerOffsetPx != target) {
+                animate(
+                    initialValue = headerOffsetPx,
+                    targetValue = target,
+                    animationSpec = tween(durationMillis = 160),
+                ) { value, _ -> headerOffsetPx = value }
+            }
+        }
+    }
+
+    // Subtle dark backing fades in only after scrolling past the hero
+    val headerBackdropAlpha by remember {
+        derivedStateOf {
+            if (listState.firstVisibleItemIndex > 0) {
+                0.92f
+            } else {
+                (listState.firstVisibleItemScrollOffset / with(density) { 260.dp.toPx() }).coerceIn(0f, 0.92f)
+            }
+        }
+    }
+
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(palette.background),
+    ) {
+        val heroHeight: Dp = (maxHeight * 0.50f).coerceIn(340.dp, 500.dp)
+
+        if (isLoading && videos.isEmpty()) {
+            CircularProgressIndicator(
+                color = palette.accent,
+                strokeWidth = 2.5.dp,
+                modifier = Modifier.align(Alignment.Center).size(28.dp),
+            )
+        } else if (videos.isEmpty()) {
+            Column(
+                modifier = Modifier.align(Alignment.Center),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Text(
+                    "Couldn't load videos",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = palette.textMuted,
+                )
+                Spacer(Modifier.height(12.dp))
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(NuvioRadius.lg))
+                        .background(palette.accent)
+                        .clickable(onClick = onRefresh)
+                        .padding(horizontal = 20.dp, vertical = 10.dp),
+                ) {
+                    Text(
+                        "Retry",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = palette.onAccent,
+                    )
+                }
+            }
+        } else {
+            val refreshState = rememberPullToRefreshState()
+            PullToRefreshBox(
+                isRefreshing = isLoading && videos.isNotEmpty(),
+                onRefresh = onRefresh,
+                state = refreshState,
+                indicator = {
+                    PullToRefreshDefaults.Indicator(
+                        state = refreshState,
+                        isRefreshing = isLoading && videos.isNotEmpty(),
+                        containerColor = palette.surfaceCard,
+                        color = palette.accent,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .statusBarsPadding()
+                            .padding(top = 48.dp),
+                    )
+                },
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                LazyColumn(
+                    state = listState,
+                    contentPadding = PaddingValues(bottom = 112.dp),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .nestedScroll(headerScrollConnection),
+                ) {
+                    // Full-bleed edge-to-edge Cinematic Hero bleeding straight behind status bar
+                    if (heroVideo != null) {
+                        item(key = "hero_${heroVideo.id}") {
+                            CinematicHeroBanner(
+                                item = heroVideo,
+                                squareCoverUrl = heroSquareArt,
+                                baseHeight = heroHeight,
+                                fadeToColor = palette.background,
+                                accentColor = palette.accent,
+                                onAccentColor = palette.onAccent,
+                                onPlay = { onPlayVideo(heroVideo) },
+                            )
+                        }
+                    }
+
+                    // Dynamic YouTube filter pills right below the Hero and above the first thumbnail
+                    // (100% from YouTube FEwhat_to_watch — never hardcoded!)
+                    if (homeChips.size >= 2) {
+                        item(key = "home_dynamic_chips") {
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 6.dp, bottom = 6.dp),
+                            ) {
+                                items(homeChips, key = { it.id }) { chip ->
+                                    val isSelected = chip.id == activeChip?.id
+                                    val bgColor by animateColorAsState(
+                                        targetValue = if (isSelected) palette.overlaySelected else palette.surface,
+                                        animationSpec = tween(180),
+                                        label = "home_chip_bg",
+                                    )
+                                    val textColor by animateColorAsState(
+                                        targetValue = if (isSelected) palette.textPrimary else palette.textSecondary,
+                                        animationSpec = tween(180),
+                                        label = "home_chip_text",
+                                    )
+                                    val borderColor by animateColorAsState(
+                                        targetValue = if (isSelected) palette.borderSelected else palette.borderDefault,
+                                        animationSpec = tween(180),
+                                        label = "home_chip_border",
+                                    )
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(NuvioRadius.lg))
+                                            .background(bgColor)
+                                            .border(0.75.dp, borderColor, RoundedCornerShape(NuvioRadius.lg))
+                                            .clickable { selectedChipId = chip.id }
+                                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    ) {
+                                        Text(
+                                            text = chip.label,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                            color = textColor,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Clean single vertical feed directly beneath the hero/pills (thumbnail 1, thumbnail 2, ...)
+                    if (isLoadingChip && feedVideos.isEmpty()) {
+                        item(key = "home_chip_loading") {
+                            Box(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 40.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                CircularProgressIndicator(
+                                    color = palette.accent,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(24.dp),
+                                )
+                            }
+                        }
+                    } else if (feedVideos.isEmpty() && activeChip != null && !activeChip.isAll) {
+                        item(key = "home_chip_empty") {
+                            Box(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = "No videos for ${activeChip.label}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = palette.textMuted,
+                                )
+                            }
+                        }
+                    } else {
+                        items(feedVideos, key = { "${activeChip?.id ?: "all"}_${it.id}" }) { item ->
+                            VideoFeedCard(
+                                item = item,
+                                onClick = { onPlayVideo(item) },
+                                onChannelClick = {
+                                    onOpenChannel(
+                                        ChannelNavRequest(
+                                            name = item.author,
+                                            url = item.uploaderUrl,
+                                            avatar = item.uploaderAvatar,
+                                        )
+                                    )
+                                },
+                                modifier = Modifier.animateItem(
+                                    fadeInSpec = tween(220),
+                                    fadeOutSpec = tween(140),
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Floating overlay header (logo left, frosted circular profile icon right)
+        // Bleeds over hero when at top; slides away cleanly on scroll down once past hero
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .onSizeChanged { headerHeightPx = it.height }
+                .graphicsLayer { translationY = headerOffsetPx }
+                .background(palette.background.copy(alpha = headerBackdropAlpha))
+                .statusBarsPadding(),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                VisionWordmark(
+                    fontSize = 20.sp,
+                    color = Color.White,
+                )
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.42f))
+                        .border(1.dp, NuvioSurfaceEdge, CircleShape)
+                        .clickable(onClick = onProfileClick),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = VisionIcons.Profile,
+                        contentDescription = "Profile and settings",
+                        tint = Color.White,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CinematicHeroBanner(
+    item: VideoItem,
+    squareCoverUrl: String?,
+    baseHeight: Dp,
+    fadeToColor: Color,
+    accentColor: Color,
+    onAccentColor: Color,
+    onPlay: () -> Unit,
+) {
+    val context = LocalContext.current
+    // Prefer native 1:1 YouTube Music album cover (zero text/bars!) when matched;
+    // otherwise fall back to sharp maxresdefault + face-aware framing.
+    val hasSquareCover = !squareCoverUrl.isNullOrBlank()
+    val highResUrl = remember(item.id, item.thumbnail, squareCoverUrl) {
+        when {
+            !squareCoverUrl.isNullOrBlank() -> squareCoverUrl
+            item.id.length == 11 -> "https://i.ytimg.com/vi/${item.id}/maxresdefault.jpg"
+            else -> item.thumbnail
+        }
+    }
+
+    // Smart face-aware framing applies only when falling back to wide 16:9 artwork
+    var heroCrop by remember(item.id, highResUrl, hasSquareCover) {
+        mutableStateOf(if (hasSquareCover) SmartCropResult.NativeSquare else SmartThumbnailAnalyzer.cached(item.id))
+    }
+    LaunchedEffect(item.id, highResUrl, hasSquareCover) {
+        if (!hasSquareCover && heroCrop == null) {
+            heroCrop = SmartThumbnailAnalyzer.analyze(context, item.id, highResUrl)
+        }
+    }
+    val heroAlignment = when (val c = heroCrop) {
+        is SmartCropResult.FaceCrop -> BiasAlignment(c.biasX, c.biasY)
+        else -> Alignment.Center
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(baseHeight)
+            .clickable(onClick = onPlay),
+    ) {
+        // Fallback thumbnail underneath in case maxresdefault isn't uploaded for older videos
+        AsyncImage(
+            model = item.thumbnail,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            alignment = heroAlignment,
+            modifier = Modifier.fillMaxSize(),
+        )
+        AsyncImage(
+            model = highResUrl,
+            contentDescription = item.title,
+            contentScale = ContentScale.Crop,
+            alignment = heroAlignment,
+            modifier = Modifier.fillMaxSize(),
+        )
+
+        // Subtle top gradient scrim so status bar icons, logo & profile icon read cleanly
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(130.dp)
+                .align(Alignment.TopCenter)
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color.Black.copy(alpha = 0.62f),
+                            Color.Black.copy(alpha = 0.22f),
+                            Color.Transparent,
+                        ),
+                    ),
+                ),
+        )
+
+        // Smooth bottom gradient melting edge-to-edge hero into pure black vertical feed
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(baseHeight * 0.46f)
+                .align(Alignment.BottomCenter)
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            fadeToColor.copy(alpha = 0.55f),
+                            fadeToColor,
+                        ),
+                    ),
+                ),
+        )
+
+        // Clean centered Play pill button (compact, fully rounded stadium pill)
+        Row(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 26.dp)
+                .height(42.dp)
+                .clip(RoundedCornerShape(40.dp))
+                .background(accentColor)
+                .clickable(onClick = onPlay)
+                .padding(horizontal = 26.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center,
+        ) {
+            Icon(
+                imageVector = VisionIcons.Play,
+                contentDescription = null,
+                tint = onAccentColor,
+                modifier = Modifier.size(18.dp),
+            )
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = "Play",
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontSize = 14.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                ),
+                color = onAccentColor,
+            )
+        }
+    }
+}

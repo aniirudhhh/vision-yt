@@ -1,0 +1,731 @@
+package com.nuvioyt.app.player
+
+import android.content.Context
+import android.net.Uri
+import android.util.Log
+import androidx.annotation.OptIn
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.PlaybackParameters
+import androidx.media3.common.Player
+import androidx.media3.common.Tracks
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.HttpDataSource
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.dash.DashMediaSource
+import androidx.media3.exoplayer.dash.manifest.DashManifestParser
+import androidx.media3.exoplayer.hls.HlsMediaSource
+import androidx.media3.exoplayer.source.MergingMediaSource
+import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
+import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
+import com.nuvioyt.app.data.AppSettingsStore
+import com.nuvioyt.app.data.QualityOption
+import com.nuvioyt.app.data.StreamBundle
+import com.nuvioyt.app.data.TasteStore
+import com.nuvioyt.app.data.VideoItem
+import com.nuvioyt.app.data.YouTubeEngine
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+/**
+ * Fails fast (zero retries) on auth/range HTTP rejections (403/404/410/416) so PlayerHost
+ * rotates straight to a healthy YouTube client in <1s instead of hanging 4–7s in backoff.
+ */
+@OptIn(UnstableApi::class)
+private class VisionLoadErrorPolicy : DefaultLoadErrorHandlingPolicy() {
+    override fun getRetryDelayMsFor(loadErrorInfo: LoadErrorHandlingPolicy.LoadErrorInfo): Long {
+        var cur: Throwable? = loadErrorInfo.exception
+        var depth = 0
+        while (cur != null && depth < 5) {
+            if (cur is HttpDataSource.InvalidResponseCodeException) {
+                val code = cur.responseCode
+                if (code == 403 || code == 404 || code == 410 || code == 416) {
+                    return C.TIME_UNSET
+                }
+            }
+            cur = cur.cause
+            depth++
+        }
+        return super.getRetryDelayMsFor(loadErrorInfo)
+    }
+
+    override fun getMinimumLoadableRetryCount(dataType: Int): Int = 2
+}
+
+/**
+ * Hoisted playback state owner that lives above Home/Search/Library/PlayerScreen so minimizing
+ * into the floating mini-player, expanding back up, switching tabs, or entering PiP all share
+ * the exact same ExoPlayer and queue with zero rebuffering.
+ */
+@OptIn(UnstableApi::class)
+@Stable
+class PlayerHost(
+    private val context: Context,
+    private val scope: CoroutineScope,
+    private val onLibraryChanged: () -> Unit,
+) {
+    val exoPlayer: ExoPlayer = PlayerBridge.getOrCreatePlayer(context)
+
+    // Do NOT override User-Agent here; mediaHttpClient's interceptor matches UA to `?c=` client
+    private val dataSourceFactory = OkHttpDataSource.Factory(YouTubeEngine.mediaHttpClient)
+    private val loadErrorPolicy = VisionLoadErrorPolicy()
+
+    var queue by mutableStateOf<List<VideoItem>>(emptyList())
+        private set
+    var currentIndex by mutableIntStateOf(0)
+        private set
+    var bundle by mutableStateOf<StreamBundle?>(null)
+        private set
+    var selectedQuality by mutableStateOf<QualityOption?>(null)
+        private set
+    var isLoadingStream by mutableStateOf(false)
+        private set
+    var errorMsg by mutableStateOf<String?>(null)
+        private set
+    var isSaved by mutableStateOf(false)
+        private set
+    var reaction by mutableIntStateOf(0)
+        private set
+
+    var isPlaying by mutableStateOf(false)
+        private set
+    var isBuffering by mutableStateOf(false)
+        private set
+    var positionMs by mutableLongStateOf(0L)
+        private set
+    var durationMs by mutableLongStateOf(0L)
+        private set
+    var bufferedMs by mutableLongStateOf(0L)
+        private set
+    var playbackSpeed by mutableFloatStateOf(AppSettingsStore.current.defaultSpeed)
+        private set
+    var isMinimized by mutableStateOf(false)
+        private set
+    var isVideoTransitioning by mutableStateOf(false)
+        private set
+    var videoSwitchCount by mutableIntStateOf(0)
+        private set
+
+    private var fallbackStage by mutableIntStateOf(0)
+    private var refreshAttempts by mutableIntStateOf(0)
+    private val failedClients = mutableSetOf<String>()
+    private var isRecovering by mutableStateOf(false)
+    private var lastSavedPosMs: Long = 0L
+    private var loadJob: Job? = null
+    private var stallWatchdogJob: Job? = null
+
+    val currentItem: VideoItem?
+        get() = queue.getOrNull(currentIndex)
+
+    val hasActiveVideo: Boolean
+        get() = currentItem != null
+
+    val hasNext: Boolean
+        get() = currentIndex + 1 < queue.size
+
+    private val playerListener = object : Player.Listener {
+        override fun onIsPlayingChanged(playing: Boolean) {
+            isPlaying = playing
+        }
+
+        override fun onTracksChanged(tracks: Tracks) {
+            val hasVideo = tracks.groups.any { it.type == C.TRACK_TYPE_VIDEO && it.isSelected }
+            val hasAudio = tracks.groups.any { it.type == C.TRACK_TYPE_AUDIO && it.isSelected }
+            Log.d("NuvioYTPlayer", "Tracks: video=$hasVideo audio=$hasAudio vol=${exoPlayer.volume}")
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+            stallWatchdogJob?.cancel()
+            val httpErr = findHttpError(error)
+            val httpCode = httpErr?.responseCode
+            val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
+            val item = currentItem
+            val opt = selectedQuality
+            val data = bundle
+            Log.e(
+                "NuvioYTPlayer",
+                "Playback error client=${data?.sourceClient} itag=${opt?.videoDash?.itag} stage=$fallbackStage refresh=$refreshAttempts http=$httpCode code=${error.errorCodeName} pos=${pos}ms",
+                error,
+            )
+
+            val isBadHttp = error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS ||
+                httpCode == 403 || httpCode == 410 || httpCode == 416
+            val isNetworkRecoverable =
+                error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ||
+                    error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+                    error.errorCode == PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE ||
+                    error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED
+            val forceNonDash = httpCode == 416 ||
+                error.errorCode == PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE ||
+                error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED
+
+            if ((isBadHttp || isNetworkRecoverable) && item != null && refreshAttempts < 4 && !isRecovering) {
+                recoverWithNextClient(
+                    item = item,
+                    reason = "http=${httpCode ?: error.errorCodeName}",
+                    pos = pos,
+                    preferredHeight = opt?.height ?: AppSettingsStore.current.defaultQualityHeight,
+                    forceNonDash = forceNonDash,
+                )
+                return
+            }
+
+            fallbackLocally(opt, data, pos, error)
+        }
+
+        private fun findHttpError(error: Throwable?): HttpDataSource.InvalidResponseCodeException? {
+            var cur = error
+            var depth = 0
+            while (cur != null && depth < 6) {
+                if (cur is HttpDataSource.InvalidResponseCodeException) return cur
+                cur = cur.cause
+                depth++
+            }
+            return null
+        }
+
+        private fun fallbackLocally(
+            opt: QualityOption?,
+            data: StreamBundle?,
+            pos: Long,
+            error: PlaybackException,
+        ) {
+            when {
+                fallbackStage == 0 && opt != null && opt.isAdaptive && opt.audioUrl != null -> {
+                    playOption(opt, startPosMs = pos, stage = 1)
+                }
+                fallbackStage < 2 -> {
+                    val lowerH264 = data?.qualities?.firstOrNull {
+                        it.isAdaptive && it.height <= 1080 && it.height < (opt?.height ?: 2160) &&
+                            it.codecHint == "H.264"
+                    }
+                    val progressive = data?.qualities?.firstOrNull { !it.isAdaptive }
+                    when {
+                        lowerH264 != null && opt != null && opt.height > 1080 -> {
+                            playOption(lowerH264, startPosMs = pos, stage = 1)
+                        }
+                        progressive != null -> {
+                            playOption(progressive, startPosMs = pos, stage = 2)
+                        }
+                        else -> {
+                            isBuffering = false
+                            errorMsg = "Playback error: ${error.errorCodeName}"
+                        }
+                    }
+                }
+                else -> {
+                    isBuffering = false
+                    errorMsg = "Playback error: ${error.errorCodeName}"
+                }
+            }
+        }
+
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            isBuffering = playbackState == Player.STATE_BUFFERING || isLoadingStream
+            if (playbackState == Player.STATE_READY) {
+                stallWatchdogJob?.cancel()
+                errorMsg = null
+                isRecovering = false
+                isVideoTransitioning = false
+                val dur = exoPlayer.duration
+                if (dur > 0L) durationMs = dur
+            } else if (playbackState == Player.STATE_BUFFERING && exoPlayer.playWhenReady && !isLoadingStream && !isRecovering) {
+                startStallWatchdog()
+            } else if (playbackState == Player.STATE_ENDED || playbackState == Player.STATE_IDLE) {
+                stallWatchdogJob?.cancel()
+            }
+            if (playbackState == Player.STATE_ENDED &&
+                AppSettingsStore.current.autoplayRadio &&
+                currentIndex + 1 < queue.size
+            ) {
+                playAt(currentIndex + 1)
+            }
+        }
+    }
+
+    private fun startStallWatchdog() {
+        stallWatchdogJob?.cancel()
+        val startPos = exoPlayer.currentPosition.coerceAtLeast(0L)
+        val startBuffered = exoPlayer.bufferedPosition.coerceAtLeast(0L)
+        val watchItem = currentItem ?: return
+        stallWatchdogJob = scope.launch {
+            delay(10_000L)
+            if (currentItem?.id != watchItem.id) return@launch
+            if (!exoPlayer.playWhenReady || exoPlayer.playbackState != Player.STATE_BUFFERING) return@launch
+            if (isLoadingStream || isRecovering || refreshAttempts >= 4) return@launch
+            val nowPos = exoPlayer.currentPosition.coerceAtLeast(0L)
+            val nowBuffered = exoPlayer.bufferedPosition.coerceAtLeast(0L)
+            val progressed = (nowPos - startPos) > 1_000L || (nowBuffered - startBuffered) > 2_000L
+            if (!progressed) {
+                Log.w(
+                    "NuvioYTPlayer",
+                    "Stall watchdog triggered on ${watchItem.id} (client=${bundle?.sourceClient} pos=${nowPos}ms buf=${nowBuffered}ms) — rotating client",
+                )
+                recoverWithNextClient(
+                    item = watchItem,
+                    reason = "stall>10s",
+                    pos = nowPos,
+                    preferredHeight = selectedQuality?.height ?: AppSettingsStore.current.defaultQualityHeight,
+                    forceNonDash = fallbackStage == 0 && refreshAttempts >= 1,
+                )
+            }
+        }
+    }
+
+    private fun recoverWithNextClient(
+        item: VideoItem,
+        reason: String,
+        pos: Long,
+        preferredHeight: Int,
+        forceNonDash: Boolean,
+    ) {
+        val t0 = System.currentTimeMillis()
+        val previous = bundle
+        val urlAgeMs = if (previous != null) System.currentTimeMillis() - previous.extractedAtMs else 0L
+        val retrySameFreshClient = refreshAttempts == 0 &&
+            previous?.sourceClient.equals("VISIONOS", ignoreCase = true) &&
+            urlAgeMs > 45_000L
+        if (!retrySameFreshClient) {
+            previous?.sourceClient?.takeIf { it.isNotBlank() }?.let { failedClients.add(it.uppercase()) }
+        }
+        YouTubeEngine.invalidateStream(item.id)
+        refreshAttempts++
+        isRecovering = true
+        isBuffering = true
+        errorMsg = null
+        val stepDown = refreshAttempts >= 3
+        loadJob?.cancel()
+        loadJob = scope.launch {
+            runCatching {
+                YouTubeEngine.loadStreamData(
+                    videoId = item.id,
+                    forceRefresh = true,
+                    excludeClients = if (retrySameFreshClient) emptySet() else failedClients.toSet(),
+                )
+            }.onSuccess { fresh ->
+                isRecovering = false
+                if (currentItem?.id != item.id) return@onSuccess
+                val merged = if (previous != null) {
+                    fresh.copy(
+                        related = fresh.related.ifEmpty { previous.related },
+                        uploaderUrl = fresh.uploaderUrl.ifBlank { previous.uploaderUrl },
+                        uploaderAvatar = fresh.uploaderAvatar.ifBlank { previous.uploaderAvatar },
+                        uploaderVerified = fresh.uploaderVerified || previous.uploaderVerified,
+                        uploaderSubscribers = if (fresh.uploaderSubscribers >= 0L) fresh.uploaderSubscribers else previous.uploaderSubscribers,
+                    )
+                } else fresh
+                bundle = merged
+                // On attempt 2+, if HLS manifest is available on a non-VISIONOS client, prefer it (avoids DASH 403)
+                if (!merged.hlsUrl.isNullOrBlank() && refreshAttempts >= 2 && forceNonDash) {
+                    val meta = MediaMetadata.Builder()
+                        .setTitle(merged.title)
+                        .setArtist(merged.author)
+                        .setArtworkUri(Uri.parse(merged.thumbnail))
+                        .build()
+                    val hls = HlsMediaSource.Factory(dataSourceFactory)
+                        .setLoadErrorHandlingPolicy(loadErrorPolicy)
+                        .createMediaSource(MediaItem.Builder().setUri(merged.hlsUrl).setMediaMetadata(meta).build())
+                    Log.d(
+                        "NuvioYTPlayer",
+                        "Recovered ${item.id} ($reason) -> client=${merged.sourceClient} HLS at ${pos}ms in ${System.currentTimeMillis() - t0}ms (attempt=$refreshAttempts)",
+                    )
+                    exoPlayer.stop()
+                    exoPlayer.setMediaSource(hls)
+                    exoPlayer.prepare()
+                    if (pos > 0L) exoPlayer.seekTo(pos)
+                    exoPlayer.volume = 1f
+                    exoPlayer.playWhenReady = true
+                    return@onSuccess
+                }
+                val targetOpt = pickQualityAfterRefresh(
+                    data = merged,
+                    requestedHeight = preferredHeight,
+                    stepDown = stepDown,
+                )
+                if (targetOpt != null) {
+                    val nextStage = when {
+                        !targetOpt.isAdaptive -> 2
+                        forceNonDash || refreshAttempts >= 2 -> 1
+                        else -> 0
+                    }
+                    Log.d(
+                        "NuvioYTPlayer",
+                        "Recovered ${item.id} ($reason) -> client=${merged.sourceClient} ${targetOpt.label} stage=$nextStage at ${pos}ms in ${System.currentTimeMillis() - t0}ms (attempt=$refreshAttempts, freshSame=$retrySameFreshClient)",
+                    )
+                    playOption(targetOpt, startPosMs = pos, stage = nextStage)
+                } else {
+                    isBuffering = false
+                    errorMsg = "No playable streams found"
+                }
+            }.onFailure { err ->
+                isRecovering = false
+                if (currentItem?.id != item.id) return@onFailure
+                Log.e("NuvioYTPlayer", "Recovery failed for ${item.id} ($reason): ${err.message}")
+                isBuffering = false
+                errorMsg = "Stream unavailable — tap Retry"
+            }
+        }
+    }
+
+    private fun pickQualityAfterRefresh(
+        data: StreamBundle,
+        requestedHeight: Int,
+        stepDown: Boolean,
+    ): QualityOption? {
+        if (stepDown) {
+            return data.qualities.firstOrNull {
+                it.isAdaptive && it.height <= minOf(requestedHeight, 1080) && it.codecHint == "H.264"
+            } ?: data.qualities.firstOrNull {
+                it.isAdaptive && it.height < requestedHeight
+            } ?: data.qualities.firstOrNull { !it.isAdaptive }
+                ?: data.qualities.firstOrNull()
+        }
+        return data.qualities.firstOrNull { it.height == requestedHeight && it.codecHint == "H.264" }
+            ?: data.qualities.firstOrNull { it.height == requestedHeight }
+            ?: data.qualities.filter { it.height <= requestedHeight }.maxByOrNull { it.height }
+            ?: data.qualities.firstOrNull()
+    }
+
+    fun retryCurrent() {
+        val item = currentItem ?: return
+        failedClients.clear()
+        refreshAttempts = 0
+        YouTubeEngine.invalidateStream(item.id)
+        loadCurrent(item)
+    }
+
+    init {
+        exoPlayer.addListener(playerListener)
+    }
+
+    fun openVideo(item: VideoItem) {
+        val existingIdx = queue.indexOfFirst { it.id == item.id }
+        isMinimized = false
+        if (currentItem?.id == item.id) {
+            // Same video already loaded — just expand back up with zero reload!
+            return
+        }
+        playbackSpeed = AppSettingsStore.current.defaultSpeed
+        if (existingIdx >= 0) {
+            playAt(existingIdx)
+        } else {
+            queue = listOf(item)
+            currentIndex = 0
+            loadCurrent(item)
+        }
+    }
+
+    fun playAt(index: Int) {
+        val target = queue.getOrNull(index) ?: return
+        currentIndex = index
+        isVideoTransitioning = true
+        videoSwitchCount++
+        loadCurrent(target)
+    }
+
+    /** Plays a video selected from the Related Videos / filtered chips list with transition state. */
+    fun playRelated(item: VideoItem, fromList: List<VideoItem> = emptyList()) {
+        if (currentItem?.id == item.id) return
+        val nextUp = fromList.filter { it.id != item.id && !it.isLive }.take(15)
+        queue = listOf(item) + nextUp
+        currentIndex = 0
+        isVideoTransitioning = true
+        videoSwitchCount++
+        loadCurrent(item)
+    }
+
+    fun skipNext() {
+        if (currentIndex + 1 < queue.size) playAt(currentIndex + 1)
+    }
+
+    fun togglePlayback() {
+        if (exoPlayer.isPlaying) {
+            currentItem?.let { TasteStore.recordPosition(it.id, exoPlayer.currentPosition, durationMs) }
+            exoPlayer.pause()
+        } else {
+            exoPlayer.play()
+        }
+    }
+
+    fun seekTo(posMs: Long) {
+        exoPlayer.seekTo(posMs)
+        positionMs = posMs.coerceAtLeast(0L)
+    }
+
+    fun seekBy(deltaMs: Long): Long {
+        val dur = exoPlayer.duration.takeIf { it > 0L } ?: durationMs
+        val target = (exoPlayer.currentPosition + deltaMs).let {
+            if (dur > 0L) it.coerceIn(0L, dur) else it.coerceAtLeast(0L)
+        }
+        seekTo(target)
+        return target
+    }
+
+    fun setSpeed(speed: Float) {
+        playbackSpeed = speed
+        exoPlayer.playbackParameters = PlaybackParameters(speed)
+    }
+
+    fun minimize() {
+        isMinimized = true
+    }
+
+    fun expand() {
+        isMinimized = false
+    }
+
+    fun toggleSaved() {
+        val item = currentItem ?: return
+        isSaved = TasteStore.toggleSaved(item)
+        onLibraryChanged()
+    }
+
+    fun toggleLike() {
+        val item = currentItem ?: return
+        reaction = TasteStore.toggleLike(item)
+    }
+
+    fun toggleDislike() {
+        val item = currentItem ?: return
+        reaction = TasteStore.toggleDislike(item)
+    }
+
+    fun refreshProgress() {
+        val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
+        positionMs = pos
+        val dur = exoPlayer.duration
+        if (dur > 0L) durationMs = dur
+        bufferedMs = exoPlayer.bufferedPosition.coerceAtLeast(0L)
+        val item = currentItem
+        if (item != null && !item.isLive && dur > 0L && kotlin.math.abs(pos - lastSavedPosMs) >= 5_000L) {
+            lastSavedPosMs = pos
+            TasteStore.recordPosition(item.id, pos, dur)
+        }
+    }
+
+    fun close() {
+        currentItem?.let { item ->
+            if (!item.isLive) {
+                TasteStore.recordPosition(item.id, exoPlayer.currentPosition, durationMs)
+            }
+        }
+        loadJob?.cancel()
+        stallWatchdogJob?.cancel()
+        isRecovering = false
+        refreshAttempts = 0
+        failedClients.clear()
+        exoPlayer.stop()
+        exoPlayer.clearMediaItems()
+        PlayerBridge.isVideoActive = false
+        queue = emptyList()
+        currentIndex = 0
+        bundle = null
+        selectedQuality = null
+        isMinimized = false
+        isPlaying = false
+        isBuffering = false
+        isVideoTransitioning = false
+        positionMs = 0L
+        durationMs = 0L
+        errorMsg = null
+    }
+
+    fun dispose() {
+        loadJob?.cancel()
+        stallWatchdogJob?.cancel()
+        exoPlayer.removeListener(playerListener)
+    }
+
+    fun playOption(opt: QualityOption, startPosMs: Long = 0L, stage: Int = 0) {
+        val item = currentItem ?: return
+        selectedQuality = opt
+        fallbackStage = stage
+        val vDash = opt.videoDash
+        val aDash = opt.audioDash
+        val durSec = (bundle?.durationSec ?: item.durationSec).coerceAtLeast(1L)
+
+        val meta = MediaMetadata.Builder()
+            .setTitle(bundle?.title ?: item.title)
+            .setArtist(bundle?.author ?: item.author)
+            .setArtworkUri(Uri.parse(bundle?.thumbnail ?: item.thumbnail))
+            .build()
+
+        val source = when {
+            stage == 0 && opt.isAdaptive && vDash != null && aDash != null &&
+                vDash.hasValidRanges && aDash.hasValidRanges -> {
+                val mpdXml = runCatching {
+                    YouTubeEngine.buildLocalDashMpd(durSec, vDash, aDash)
+                }.getOrNull()
+                val manifest = mpdXml?.let { xml ->
+                    runCatching {
+                        DashManifestParser().parse(
+                            Uri.parse("https://www.youtube.com/watch?v=${item.id}"),
+                            xml.byteInputStream(Charsets.UTF_8),
+                        )
+                    }.getOrNull()
+                }
+                if (manifest != null) {
+                    val mediaItem = MediaItem.Builder()
+                        .setUri("https://www.youtube.com/watch?v=${item.id}")
+                        .setMediaMetadata(meta)
+                        .build()
+                    Log.d("NuvioYTPlayer", "Playing ${opt.label} via DASH (client=${bundle?.sourceClient} itag=${vDash.itag}+${aDash.itag})")
+                    DashMediaSource.Factory(dataSourceFactory)
+                        .setLoadErrorHandlingPolicy(loadErrorPolicy)
+                        .createMediaSource(manifest, mediaItem)
+                } else {
+                    fallbackStage = 1
+                    val vSrc = ProgressiveMediaSource.Factory(dataSourceFactory)
+                        .setLoadErrorHandlingPolicy(loadErrorPolicy)
+                        .createMediaSource(MediaItem.Builder().setUri(opt.videoUrl).setMediaMetadata(meta).build())
+                    val aSrc = ProgressiveMediaSource.Factory(dataSourceFactory)
+                        .setLoadErrorHandlingPolicy(loadErrorPolicy)
+                        .createMediaSource(MediaItem.fromUri(opt.audioUrl!!))
+                    MergingMediaSource(true, true, vSrc, aSrc)
+                }
+            }
+            stage <= 1 && opt.isAdaptive && opt.audioUrl != null -> {
+                fallbackStage = 1
+                val vSrc = ProgressiveMediaSource.Factory(dataSourceFactory)
+                    .setLoadErrorHandlingPolicy(loadErrorPolicy)
+                    .createMediaSource(MediaItem.Builder().setUri(opt.videoUrl).setMediaMetadata(meta).build())
+                val aSrc = ProgressiveMediaSource.Factory(dataSourceFactory)
+                    .setLoadErrorHandlingPolicy(loadErrorPolicy)
+                    .createMediaSource(MediaItem.fromUri(opt.audioUrl))
+                MergingMediaSource(true, true, vSrc, aSrc)
+            }
+            else -> {
+                fallbackStage = 2
+                ProgressiveMediaSource.Factory(dataSourceFactory)
+                    .setLoadErrorHandlingPolicy(loadErrorPolicy)
+                    .createMediaSource(MediaItem.Builder().setUri(opt.videoUrl).setMediaMetadata(meta).build())
+            }
+        }
+
+        PlayerBridge.isVideoActive = true
+        PlayerBridge.ensureServiceStarted(context)
+
+        exoPlayer.stop()
+        exoPlayer.setMediaSource(source)
+        exoPlayer.prepare()
+        if (startPosMs > 0L) exoPlayer.seekTo(startPosMs)
+        exoPlayer.volume = 1f
+        exoPlayer.playbackParameters = PlaybackParameters(playbackSpeed)
+        exoPlayer.playWhenReady = true
+    }
+
+    private fun loadCurrent(item: VideoItem) {
+        loadJob?.cancel()
+        stallWatchdogJob?.cancel()
+        isRecovering = false
+        refreshAttempts = 0
+        failedClients.clear()
+        isLoadingStream = true
+        isBuffering = true
+        isVideoTransitioning = true
+        errorMsg = null
+        positionMs = 0L
+        durationMs = item.durationSec * 1000L
+        bufferedMs = 0L
+        isSaved = TasteStore.isSaved(item.id)
+        reaction = when {
+            TasteStore.isLiked(item.id) -> 1
+            TasteStore.isDisliked(item.id) -> -1
+            else -> 0
+        }
+        TasteStore.recordPlay(item)
+        onLibraryChanged()
+        PlayerBridge.isVideoActive = true
+
+        loadJob = scope.launch {
+            runCatching { YouTubeEngine.loadStreamData(item.id) }
+                .onSuccess { data ->
+                    if (currentItem?.id != item.id) return@onSuccess
+                    bundle = data
+                    isLoadingStream = false
+                    val existingIds = queue.map { it.id }.toSet()
+                    val fresh = data.related.filterNot { it.id in existingIds }.take(15)
+                    val updatedQueue = if (fresh.isNotEmpty()) queue + fresh else queue
+                    if (fresh.isNotEmpty()) queue = updatedQueue
+
+                    if (data.isLive && data.hlsUrl != null) {
+                        val meta = MediaMetadata.Builder()
+                            .setTitle(data.title)
+                            .setArtist(data.author)
+                            .setArtworkUri(Uri.parse(data.thumbnail))
+                            .build()
+                        val hls = HlsMediaSource.Factory(dataSourceFactory)
+                            .setLoadErrorHandlingPolicy(loadErrorPolicy)
+                            .createMediaSource(MediaItem.Builder().setUri(data.hlsUrl).setMediaMetadata(meta).build())
+                        PlayerBridge.ensureServiceStarted(context)
+                        exoPlayer.stop()
+                        exoPlayer.setMediaSource(hls)
+                        exoPlayer.prepare()
+                        exoPlayer.volume = 1f
+                        exoPlayer.playWhenReady = true
+                    } else {
+                        val prefs = AppSettingsStore.current
+                        val preferredHeight = prefs.defaultQualityHeight
+                        val initial = (if (prefs.preferH264) {
+                            data.qualities.firstOrNull { it.height == preferredHeight && it.codecHint == "H.264" }
+                        } else null)
+                            ?: data.qualities.firstOrNull { it.height == preferredHeight }
+                            ?: data.qualities.filter { it.height <= preferredHeight }.maxByOrNull { it.height }
+                            ?: data.qualities.firstOrNull()
+                        if (initial != null) {
+                            val resumeMs = if (!data.isLive) {
+                                val saved = TasteStore.getSavedPosition(item.id)
+                                val durMs = data.durationSec * 1000L
+                                if (saved >= 5_000L && durMs > 0L && saved < durMs - 10_000L) saved else 0L
+                            } else 0L
+                            lastSavedPosMs = resumeMs
+                            playOption(initial, startPosMs = resumeMs)
+                        } else {
+                            isBuffering = false
+                            errorMsg = "No playable streams found"
+                        }
+                    }
+
+                    updatedQueue.getOrNull(currentIndex + 1)?.let { next ->
+                        scope.launch { YouTubeEngine.prefetchStreamData(next.id) }
+                    }
+                    // If fallback InnerTube player returned no related items, fetch Up Next in background
+                    if (data.related.isEmpty() && queue.size <= currentIndex + 1) {
+                        scope.launch {
+                            val q = "${data.author} ${data.title}".trim().take(48)
+                            if (q.isNotBlank()) {
+                                val found = YouTubeEngine.searchVideos(q)
+                                    .filterNot { it.id == item.id || it.isLive || it.id in queue.map { v -> v.id } }
+                                    .take(12)
+                                if (found.isNotEmpty() && currentItem?.id == item.id) {
+                                    queue = queue + found
+                                    YouTubeEngine.prefetchStreamData(found.first().id)
+                                }
+                            }
+                        }
+                    }
+                }
+                .onFailure { err ->
+                    if (currentItem?.id != item.id) return@onFailure
+                    Log.e("NuvioYTPlayer", "loadStreamData failed for ${item.id}", err)
+                    isLoadingStream = false
+                    isBuffering = false
+                    isVideoTransitioning = false
+                    errorMsg = err.message ?: "Failed to load video"
+                }
+        }
+    }
+}

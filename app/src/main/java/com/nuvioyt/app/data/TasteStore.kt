@@ -1,0 +1,329 @@
+package com.nuvioyt.app.data
+
+import android.content.Context
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import java.io.File
+
+@Serializable
+data class TasteProfile(
+    val history: List<VideoItem> = emptyList(),
+    val saved: List<VideoItem> = emptyList(),
+    val searches: List<String> = emptyList(),
+    val artistScores: Map<String, Int> = emptyMap(),
+    val likedIds: List<String> = emptyList(),
+    val dislikedIds: List<String> = emptyList(),
+    val seenFeedIds: List<String> = emptyList(),
+    val lastHeroId: String? = null,
+    val subscribedChannels: List<SubscribedChannel> = emptyList(),
+    val watchPositions: Map<String, Long> = emptyMap(),
+)
+
+/**
+ * Local zero-cookie taste engine & watch history store persisted to filesDir/taste.json.
+ * Default vibes: Bhojpuri (Pawan Singh, Khesari Lal, Raushan Rohi),
+ * 90s Jhankar (Kumar Sanu, Alka Yagnik, Udit Narayan), and Arijit & Hindi.
+ */
+object TasteStore {
+    const val QUERY_BHOJPURI = "pawan singh khesari lal raushan rohi bhojpuri song"
+    const val QUERY_JHANKAR = "kumar sanu 90s jhankar"
+    const val QUERY_ARIJIT = "arijit singh hindi song official video"
+    const val QUERY_TRENDING = "official music video"
+
+    private val SPAM_RE = Regex(
+        """\b(mashup|jukebox|non[- ]?stop|playlist|compilation|full album|reels?\s*songs?|instagram.*songs?|all viral|\d+\s*hours?)\b""",
+        RegexOption.IGNORE_CASE
+    )
+    private val OFF_TOPIC_RE = Regex(
+        """\b(stand[- ]?up|comedy|podcast|interview|trailer|news|gameplay|gaming|vlog|unboxing|full movie|roast|reaction|prank)\b""",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val json = Json { ignoreUnknownKeys = true; prettyPrint = false }
+    private var file: File? = null
+
+    @Volatile
+    var profile: TasteProfile = TasteProfile()
+        private set
+
+    fun init(context: Context) {
+        val f = File(context.filesDir, "taste.json")
+        file = f
+        profile = runCatching {
+            if (f.exists()) json.decodeFromString<TasteProfile>(f.readText()) else TasteProfile()
+        }.getOrDefault(TasteProfile())
+        InnerTubeFeedClient.markSeen(profile.seenFeedIds)
+        InnerTubeFeedClient.setLastHeroId(profile.lastHeroId)
+    }
+
+    private fun save() {
+        val f = file ?: return
+        runCatching { f.writeText(json.encodeToString(profile)) }
+    }
+
+    fun recordPlay(item: VideoItem) {
+        val newHistory = (listOf(item) + profile.history.filterNot { it.id == item.id }).take(100)
+        val newArtists = profile.artistScores.toMutableMap()
+        if (item.author.isNotBlank()) {
+            newArtists[item.author] = (newArtists[item.author] ?: 0) + 2
+        }
+        profile = profile.copy(history = newHistory, artistScores = newArtists)
+        save()
+    }
+
+    fun recordSearch(query: String) {
+        val q = query.trim()
+        if (q.length < 2) return
+        val newSearches = (listOf(q) + profile.searches.filterNot { it.equals(q, true) }).take(15)
+        profile = profile.copy(searches = newSearches)
+        save()
+    }
+
+    fun removeSearch(query: String) {
+        val updated = profile.searches.filterNot { it.equals(query, true) }
+        profile = profile.copy(searches = updated)
+        save()
+    }
+
+    fun toggleSaved(item: VideoItem): Boolean {
+        val exists = profile.saved.any { it.id == item.id }
+        val updated = if (exists) profile.saved.filterNot { it.id == item.id } else listOf(item) + profile.saved
+        profile = profile.copy(saved = updated.take(200))
+        save()
+        return !exists
+    }
+
+    fun isSaved(videoId: String): Boolean = profile.saved.any { it.id == videoId }
+
+    fun isLiked(videoId: String): Boolean = videoId in profile.likedIds
+
+    fun isDisliked(videoId: String): Boolean = videoId in profile.dislikedIds
+
+    /** Returns new reaction: 1 = liked, -1 = disliked, 0 = none. */
+    fun toggleLike(item: VideoItem): Int {
+        val wasLiked = item.id in profile.likedIds
+        val newLiked = if (wasLiked) {
+            profile.likedIds.filterNot { it == item.id }
+        } else {
+            (listOf(item.id) + profile.likedIds.filterNot { it == item.id }).take(300)
+        }
+        val newDisliked = profile.dislikedIds.filterNot { it == item.id }
+        val newArtists = profile.artistScores.toMutableMap()
+        if (item.author.isNotBlank()) {
+            val delta = if (wasLiked) -3 else 3
+            newArtists[item.author] = ((newArtists[item.author] ?: 0) + delta).coerceAtLeast(0)
+        }
+        profile = profile.copy(likedIds = newLiked, dislikedIds = newDisliked, artistScores = newArtists)
+        save()
+        return if (wasLiked) 0 else 1
+    }
+
+    /** Returns new reaction: 1 = liked, -1 = disliked, 0 = none. */
+    fun toggleDislike(item: VideoItem): Int {
+        val wasDisliked = item.id in profile.dislikedIds
+        val newDisliked = if (wasDisliked) {
+            profile.dislikedIds.filterNot { it == item.id }
+        } else {
+            (listOf(item.id) + profile.dislikedIds.filterNot { it == item.id }).take(300)
+        }
+        val newLiked = profile.likedIds.filterNot { it == item.id }
+        val newArtists = profile.artistScores.toMutableMap()
+        if (item.author.isNotBlank()) {
+            val delta = if (wasDisliked) 2 else -2
+            newArtists[item.author] = ((newArtists[item.author] ?: 0) + delta).coerceAtLeast(0)
+        }
+        profile = profile.copy(likedIds = newLiked, dislikedIds = newDisliked, artistScores = newArtists)
+        save()
+        return if (wasDisliked) 0 else -1
+    }
+
+    fun isSubscribed(url: String, name: String = ""): Boolean =
+        profile.subscribedChannels.any {
+            (url.isNotBlank() && it.url.equals(url, ignoreCase = true)) ||
+                (name.isNotBlank() && it.name.equals(name, ignoreCase = true))
+        }
+
+    /** Returns true if now subscribed, false if unsubscribed. */
+    fun toggleSubscribe(channel: SubscribedChannel): Boolean {
+        val exists = isSubscribed(channel.url, channel.name)
+        val updated = if (exists) {
+            profile.subscribedChannels.filterNot {
+                (channel.url.isNotBlank() && it.url.equals(channel.url, ignoreCase = true)) ||
+                    (channel.name.isNotBlank() && it.name.equals(channel.name, ignoreCase = true))
+            }
+        } else {
+            (listOf(channel.copy(subscribedAtMs = System.currentTimeMillis())) +
+                profile.subscribedChannels.filterNot {
+                    channel.url.isNotBlank() && it.url.equals(channel.url, ignoreCase = true)
+                }).take(150)
+        }
+        profile = profile.copy(subscribedChannels = updated)
+        save()
+        return !exists
+    }
+
+    fun getSavedPosition(videoId: String): Long = profile.watchPositions[videoId] ?: 0L
+
+    fun recordPosition(videoId: String, posMs: Long, durationMs: Long) {
+        if (videoId.isBlank() || durationMs <= 0L) return
+        val ratio = posMs.toFloat() / durationMs.toFloat()
+        val updated = profile.watchPositions.toMutableMap()
+        if (posMs < 5_000L || ratio >= 0.94f) {
+            if (updated.remove(videoId) == null) return
+        } else {
+            val prev = updated[videoId] ?: 0L
+            if (kotlin.math.abs(prev - posMs) < 3_000L) return
+            updated[videoId] = posMs
+            if (updated.size > 250) {
+                val trimKey = updated.keys.firstOrNull()
+                if (trimKey != null) updated.remove(trimKey)
+            }
+        }
+        profile = profile.copy(watchPositions = updated)
+        save()
+    }
+
+    fun recordHeroShown(videoId: String) {
+        if (profile.lastHeroId == videoId) return
+        profile = profile.copy(
+            lastHeroId = videoId,
+            seenFeedIds = (profile.seenFeedIds + videoId).distinct().takeLast(200),
+        )
+        InnerTubeFeedClient.setLastHeroId(videoId)
+        save()
+    }
+
+    fun clearHistory() {
+        profile = profile.copy(history = emptyList(), artistScores = emptyMap(), searches = emptyList())
+        save()
+    }
+
+    fun clearSearches() {
+        profile = profile.copy(searches = emptyList())
+        save()
+    }
+
+    private fun clean(list: List<VideoItem>): List<VideoItem> {
+        val seen = mutableSetOf<String>()
+        return list.filter { item ->
+            val norm = item.title.lowercase().replace(Regex("[^a-z0-9]"), "")
+            !item.isLive &&
+                item.durationSec in 1..900 &&
+                !SPAM_RE.containsMatchIn(item.title) &&
+                !OFF_TOPIC_RE.containsMatchIn(item.title) &&
+                (norm.length < 6 || seen.add(norm))
+        }
+    }
+
+    private data class FeedFetchResult(
+        val ytHome: List<VideoItem>,
+        val bhojpuri: List<VideoItem>,
+        val jhankar: List<VideoItem>,
+        val arijit: List<VideoItem>,
+        val trending: List<VideoItem>,
+        val personal: List<VideoItem>,
+    )
+
+    data class FeedData(
+        val forYou: List<VideoItem>,
+        val bhojpuri: List<VideoItem>,
+        val jhankar: List<VideoItem>,
+        val arijit: List<VideoItem>,
+        val trending: List<VideoItem>,
+        val fromYouTubeAccount: Boolean = false,
+    )
+
+    suspend fun loadFeeds(isRefresh: Boolean = false): FeedData = withContext(Dispatchers.IO) {
+        val useAccountFeed = YouTubeCookieStore.isConnected.value && AppSettingsStore.current.useCookieFeed
+        val topArtist = profile.artistScores.entries.maxByOrNull { it.value }?.key
+        val fetched = coroutineScope {
+            val ytDef = async {
+                if (useAccountFeed) InnerTubeFeedClient.fetchHomeFeed(isRefresh = isRefresh) else emptyList()
+            }
+            val bDef = async { clean(YouTubeEngine.searchVideos(QUERY_BHOJPURI)) }
+            val jDef = async { clean(YouTubeEngine.searchVideos(QUERY_JHANKAR)) }
+            val aDef = async { clean(YouTubeEngine.searchVideos(QUERY_ARIJIT)) }
+            val tDef = async { clean(YouTubeEngine.searchVideos(QUERY_TRENDING)) }
+            val pDef = async {
+                if (!useAccountFeed && topArtist != null) {
+                    clean(YouTubeEngine.searchVideos("$topArtist official song"))
+                } else emptyList()
+            }
+            FeedFetchResult(
+                ytHome = ytDef.await(),
+                bhojpuri = bDef.await(),
+                jhankar = jDef.await(),
+                arijit = aDef.await(),
+                trending = tDef.await(),
+                personal = pDef.await(),
+            )
+        }
+        val ytHome = fetched.ytHome
+        val bhojpuri = fetched.bhojpuri
+        val jhankar = fetched.jhankar
+        val arijit = fetched.arijit
+        val trending = fetched.trending
+        val personal = fetched.personal
+
+        val recentIds = profile.history.take(8).map { it.id }.toSet()
+        val buckets = listOf(personal, bhojpuri, jhankar, arijit).filter { it.isNotEmpty() }
+        val blended = mutableListOf<VideoItem>()
+        val seen = mutableSetOf<String>()
+        val maxLen = buckets.maxOfOrNull { it.size } ?: 0
+        for (i in 0 until maxLen) {
+            for (bucket in buckets) {
+                val item = bucket.getOrNull(i) ?: continue
+                if (!seen.add(item.id)) continue
+                blended.add(item)
+            }
+        }
+        val localForYou = blended.sortedBy { if (it.id in recentIds) 1 else 0 }.take(30)
+        val finalForYou = if (ytHome.isNotEmpty()) {
+            // Blend 75% personalized YouTube Home + 25% fresh discovery from unexplored categories/history
+            val ytSeen = ytHome.map { it.id }.toSet()
+            val freshDiscovery = (localForYou + trending + bhojpuri + jhankar + arijit)
+                .filterNot { it.id in ytSeen || it.id in profile.seenFeedIds }
+                .shuffled()
+                .distinctBy { it.id }
+                .take(12)
+            val combined = mutableListOf<VideoItem>()
+            var dIdx = 0
+            ytHome.forEachIndexed { idx, item ->
+                combined.add(item)
+                if ((idx + 1) % 3 == 0 && dIdx < freshDiscovery.size) {
+                    combined.add(freshDiscovery[dIdx++])
+                }
+            }
+            val topIds = combined.take(15).map { it.id }
+            profile = profile.copy(
+                seenFeedIds = (profile.seenFeedIds + topIds).distinct().takeLast(200),
+            )
+            save()
+            combined
+        } else {
+            val rotated = localForYou.ifEmpty { trending }
+            val unseen = rotated.filterNot { it.id in profile.seenFeedIds }.shuffled()
+            val seen = rotated.filter { it.id in profile.seenFeedIds }.shuffled()
+            (unseen + seen).also { list ->
+                profile = profile.copy(
+                    seenFeedIds = (profile.seenFeedIds + list.take(12).map { it.id }).distinct().takeLast(200),
+                )
+                save()
+            }
+        }
+
+        FeedData(
+            forYou = finalForYou,
+            bhojpuri = bhojpuri,
+            jhankar = jhankar,
+            arijit = arijit,
+            trending = trending,
+            fromYouTubeAccount = ytHome.isNotEmpty(),
+        )
+    }
+}

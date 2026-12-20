@@ -1,0 +1,2455 @@
+package com.nuvioyt.app.ui.screens
+
+import com.nuvioyt.app.ui.components.VisionIcons
+
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.Intent
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
+import android.media.AudioManager
+import android.net.Uri
+import android.text.Html
+import android.view.LayoutInflater
+import android.view.WindowManager
+import androidx.activity.compose.BackHandler
+import androidx.annotation.OptIn
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.text.ClickableText
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.lerp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.util.lerp as floatLerp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.media3.common.PlaybackParameters
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.PlayerView
+import coil3.compose.AsyncImage
+import com.nuvioyt.app.R
+import com.nuvioyt.app.data.AppSettingsStore
+import com.nuvioyt.app.data.ChannelNavRequest
+import com.nuvioyt.app.data.LyricsClient
+import com.nuvioyt.app.data.LyricsResult
+import com.nuvioyt.app.data.RelatedChip
+import com.nuvioyt.app.data.RelatedChipKind
+import com.nuvioyt.app.data.RelatedVideosClient
+import com.nuvioyt.app.data.SubscribedChannel
+import com.nuvioyt.app.data.TasteStore
+import com.nuvioyt.app.data.VideoItem
+import com.nuvioyt.app.data.formatDuration
+import com.nuvioyt.app.data.formatSubscribers
+import com.nuvioyt.app.data.formatViews
+import com.nuvioyt.app.player.PlayerHost
+import com.nuvioyt.app.ui.components.ConfettiBurst
+import com.nuvioyt.app.ui.components.VideoFeedCard
+import com.nuvioyt.app.ui.nuvio.components.NuvioFloatingBottomSheet
+import com.nuvioyt.app.ui.nuvio.components.NuvioSheetActionRow
+import com.nuvioyt.app.ui.nuvio.theme.NuvioRadius
+import com.nuvioyt.app.ui.nuvio.theme.NuvioSurfaceEdge
+import com.nuvioyt.app.ui.nuvio.theme.nuvioPalette
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.roundToInt
+import kotlin.math.roundToLong
+
+private val SpeedOptions = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f)
+private val MiniWidth = 188.dp
+private val MiniHeight = 106.dp // Crisp 16:9 floating YouTube mini-player window
+private val MiniCornerRadius = 14.dp
+private val MiniMarginEnd = 12.dp
+private val MiniMarginBottomAboveNav = 98.dp
+
+private fun Context.findActivity(): Activity? {
+    var cur = this
+    while (cur is ContextWrapper) {
+        if (cur is Activity) return cur
+        cur = cur.baseContext
+    }
+    return null
+}
+
+/**
+ * Unified single-PlayerView morphing player (TextureView-backed for razor-sharp rounded corners):
+ * - expandProgress = 1f -> full portrait/landscape player
+ * - expandProgress = 0f -> YouTube's NEW floating rounded 16:9 live-video mini-player window!
+ * - Zero flicker, zero reload, continuous 1:1 finger drag morph, spring settle, draggable mini-player.
+ */
+@OptIn(UnstableApi::class)
+@kotlin.OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun PlayerScreen(
+    host: PlayerHost,
+    isInPip: Boolean,
+    showNavbarBehindMini: Boolean,
+    subscriptionsVersion: Int = 0,
+    onOpenChannel: (ChannelNavRequest) -> Unit = {},
+    onSubscriptionsChanged: () -> Unit = {},
+    onExpandFractionChanged: (Float) -> Unit = {},
+) {
+    val currentItem = host.currentItem ?: return
+    val exoPlayer = host.exoPlayer
+    val context = LocalContext.current
+    val activity = remember(context) { context.findActivity() }
+    val audioManager = remember(context) {
+        context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+    }
+    val configuration = LocalConfiguration.current
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+    val palette = MaterialTheme.nuvioPalette
+    val latestPalette = rememberUpdatedState(palette)
+
+    val isLandscape = (configuration.orientation == Configuration.ORIENTATION_LANDSCAPE && !host.isMinimized) || isInPip
+
+    var scrubPosMs by remember { mutableStateOf<Long?>(null) }
+    var resizeMode by remember { mutableStateOf(NuvioResizeMode.Fit) }
+    var showRemainingTime by remember { mutableStateOf(false) }
+
+    // Chrome, lock & gesture state
+    var controlsVisible by remember { mutableStateOf(true) }
+    var isLocked by remember { mutableStateOf(false) }
+    var interactionTick by remember { mutableIntStateOf(0) }
+    var gestureFeedback by remember { mutableStateOf<NuvioGestureFeedback?>(null) }
+    var feedbackTick by remember { mutableIntStateOf(0) }
+    var holdSpeedActive by remember { mutableStateOf(false) }
+    var preHoldSpeed by remember { mutableFloatStateOf(1.0f) }
+
+    // Unified morph progress: 0f = floating mini-player, 1f = full player
+    val expandAnim = remember { Animatable(if (host.isMinimized) 0f else 0f) }
+    // Draggable mini-player extra offset (snaps cleanly to left/right edge)
+    val miniDockRight = remember { mutableStateOf(true) }
+    val miniExtraX = remember { Animatable(0f) }
+    val miniExtraY = remember { Animatable(0f) }
+
+    // Animate smoothly whenever host.isMinimized toggles (open / expand / minimize)
+    LaunchedEffect(host.isMinimized) {
+        val target = if (host.isMinimized) 0f else 1f
+        if (target == 1f) {
+            miniExtraX.snapTo(0f)
+            miniExtraY.snapTo(0f)
+        }
+        expandAnim.animateTo(
+            targetValue = target,
+            animationSpec = spring(
+                dampingRatio = 0.88f,
+                stiffness = Spring.StiffnessMediumLow,
+            ),
+        )
+    }
+
+    val expand = expandAnim.value.coerceIn(0f, 1f)
+    val isMiniState = expand < 0.05f && host.isMinimized
+
+    LaunchedEffect(expand) {
+        onExpandFractionChanged(expand)
+    }
+
+    // Modal sheets & lyrics panel
+    val appSettings by AppSettingsStore.state.collectAsState()
+    var showQualitySheet by remember { mutableStateOf(false) }
+    var showSpeedSheet by remember { mutableStateOf(false) }
+    var showQueueSheet by remember { mutableStateOf(false) }
+    var showCommentsSheet by remember { mutableStateOf(false) }
+    var showDescriptionSheet by remember { mutableStateOf(false) }
+    var likeBurstKey by remember(currentItem.id) { mutableIntStateOf(0) }
+    var subBurstKey by remember(currentItem.id) { mutableIntStateOf(0) }
+    LaunchedEffect(likeBurstKey) {
+        if (likeBurstKey > 0) {
+            delay(740L)
+            likeBurstKey = 0
+        }
+    }
+    LaunchedEffect(subBurstKey) {
+        if (subBurstKey > 0) {
+            delay(740L)
+            subBurstKey = 0
+        }
+    }
+    var showLyricsPanel by remember { mutableStateOf(false) }
+    var lyricsResult by remember(currentItem.id) { mutableStateOf<LyricsResult?>(null) }
+    var isLoadingLyrics by remember(currentItem.id) { mutableStateOf(false) }
+    var lyricsAttempted by remember(currentItem.id) { mutableStateOf(false) }
+
+    // Portrait list scroll state + YouTube-style Related Videos filter chips
+    val portraitListState = rememberLazyListState()
+    val relatedAuthor = host.bundle?.author?.ifBlank { currentItem.author } ?: currentItem.author
+    val relatedTitle = host.bundle?.title?.ifBlank { currentItem.title } ?: currentItem.title
+    var relatedChips by remember(currentItem.id) {
+        mutableStateOf(RelatedVideosClient.buildFallbackChips(relatedAuthor, relatedTitle))
+    }
+    var selectedChipId by remember(currentItem.id) { mutableStateOf(relatedChips.firstOrNull()?.id ?: "all") }
+    var watchNextVideos by remember(currentItem.id) { mutableStateOf<List<VideoItem>>(emptyList()) }
+    var chipFilteredVideos by remember(currentItem.id) { mutableStateOf<List<VideoItem>?>(null) }
+    var isLoadingChipVideos by remember(currentItem.id) { mutableStateOf(false) }
+
+    // Smoothly scroll back to top of details/related whenever switching videos
+    LaunchedEffect(host.videoSwitchCount) {
+        if (host.videoSwitchCount > 0) {
+            runCatching { portraitListState.animateScrollToItem(0) }
+        }
+    }
+
+    // Fetch real YouTube Watch-Next filter chips (`All`, `From <Channel>`, `Related`, `For you`, topics)
+    LaunchedEffect(currentItem.id) {
+        val payload = RelatedVideosClient.fetchWatchNext(
+            videoId = currentItem.id,
+            author = relatedAuthor,
+            title = relatedTitle,
+        )
+        if (payload.chips.isNotEmpty()) {
+            relatedChips = payload.chips
+            if (payload.chips.none { it.id == selectedChipId }) {
+                selectedChipId = payload.chips.first().id
+            }
+        }
+        if (payload.videos.isNotEmpty()) {
+            watchNextVideos = payload.videos
+        }
+    }
+
+    // Combined "All" pool (prefers real Watch-Next items, falls back to bundle/queue related)
+    val allRelatedPool = remember(watchNextVideos, host.bundle?.related, host.queue, currentItem.id) {
+        val fromQueue = host.queue.filter { it.id != currentItem.id && !it.isLive }
+        val fromBundle = host.bundle?.related.orEmpty().filter { it.id != currentItem.id && !it.isLive }
+        (watchNextVideos + fromBundle + fromQueue).distinctBy { it.id }
+    }
+
+    val activeChip = relatedChips.firstOrNull { it.id == selectedChipId } ?: relatedChips.firstOrNull()
+    val displayedRelatedVideos = remember(activeChip?.id, chipFilteredVideos, allRelatedPool) {
+        if (activeChip == null || activeChip.kind == RelatedChipKind.ALL) {
+            allRelatedPool
+        } else {
+            chipFilteredVideos.orEmpty()
+        }
+    }
+
+    LaunchedEffect(selectedChipId, currentItem.id) {
+        val chip = relatedChips.firstOrNull { it.id == selectedChipId } ?: return@LaunchedEffect
+        if (chip.kind == RelatedChipKind.ALL) {
+            chipFilteredVideos = null
+            isLoadingChipVideos = false
+            return@LaunchedEffect
+        }
+        isLoadingChipVideos = true
+        val fetched = RelatedVideosClient.fetchChipVideos(
+            videoId = currentItem.id,
+            chip = chip,
+            author = relatedAuthor,
+            title = relatedTitle,
+            allPool = allRelatedPool,
+        )
+        if (selectedChipId == chip.id) {
+            chipFilteredVideos = fetched
+            isLoadingChipVideos = false
+        }
+    }
+
+    LaunchedEffect(showLyricsPanel, currentItem.id) {
+        if (showLyricsPanel && !lyricsAttempted) {
+            isLoadingLyrics = true
+            lyricsResult = LyricsClient.fetchLyrics(
+                videoId = currentItem.id,
+                title = host.bundle?.title ?: currentItem.title,
+                author = host.bundle?.author ?: currentItem.author,
+                durationSec = host.bundle?.durationSec ?: currentItem.durationSec,
+            )
+            isLoadingLyrics = false
+            lyricsAttempted = true
+        }
+    }
+    val anySheetOpen = showQualitySheet || showSpeedSheet || showQueueSheet
+
+    val displayedPositionMs = scrubPosMs ?: host.positionMs
+
+    fun bumpInteraction() {
+        interactionTick++
+    }
+
+    fun showTransientFeedback(feedback: NuvioGestureFeedback) {
+        gestureFeedback = feedback
+        feedbackTick++
+    }
+
+    fun setFullscreen(enable: Boolean) {
+        activity?.requestedOrientation = if (enable) {
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        } else {
+            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        }
+    }
+
+    fun setSystemBarsHidden(hidden: Boolean) {
+        val window = activity?.window ?: return
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        controller.systemBarsBehavior =
+            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        if (hidden) {
+            controller.hide(WindowInsetsCompat.Type.systemBars())
+        } else {
+            controller.show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+
+    fun requestMinimize() {
+        if (isLandscape) setFullscreen(false)
+        controlsVisible = false
+        host.minimize()
+    }
+
+    // Keep screen awake while actively playing in foreground (full player, mini-player, or PiP)
+    // FLAG_KEEP_SCREEN_ON only applies while the Activity is visible; Home/lock button still work normally.
+    DisposableEffect(host.isPlaying, activity) {
+        val window = activity?.window
+        if (host.isPlaying) {
+            window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        onDispose {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+
+    LaunchedEffect(isLandscape, isInPip) {
+        if (!isInPip) setSystemBarsHidden(isLandscape)
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            activity?.window?.let { win ->
+                win.attributes = win.attributes.apply {
+                    screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                }
+            }
+            setSystemBarsHidden(false)
+            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+    }
+
+    LaunchedEffect(controlsVisible, host.isPlaying, interactionTick, anySheetOpen, scrubPosMs, isLocked, host.isMinimized) {
+        if (!host.isMinimized && controlsVisible && host.isPlaying && !anySheetOpen && scrubPosMs == null && !host.isLoadingStream) {
+            delay(AppSettingsStore.current.controlsHideMs)
+            controlsVisible = false
+        }
+    }
+
+    LaunchedEffect(feedbackTick) {
+        if (feedbackTick > 0 && !holdSpeedActive) {
+            delay(950L)
+            gestureFeedback = null
+        }
+    }
+
+    // Back only intercepts when expanded (or fullscreen/locked) — NOT when minimized!
+    BackHandler(enabled = !isInPip && !host.isMinimized) {
+        when {
+            isLocked -> {
+                controlsVisible = true
+                bumpInteraction()
+            }
+            isLandscape -> setFullscreen(false)
+            else -> requestMinimize()
+        }
+    }
+
+    val latestIsLocked = rememberUpdatedState(isLocked)
+    val latestIsLandscape = rememberUpdatedState(isLandscape)
+    val latestPositionMs = rememberUpdatedState(host.positionMs)
+    val latestDurationMs = rememberUpdatedState(host.durationMs)
+    val latestSpeed = rememberUpdatedState(host.playbackSpeed)
+    val latestIsLive = rememberUpdatedState(host.bundle?.isLive == true)
+    val latestIsMinimized = rememberUpdatedState(host.isMinimized)
+
+    fun seekBy(deltaMs: Long) {
+        val target = host.seekBy(deltaMs)
+        showTransientFeedback(
+            NuvioGestureFeedback.TextFeedback(
+                message = formatPlayerTime(target),
+                secondary = formatSeekDelta(deltaMs),
+                secondaryColor = latestPalette.value.accent,
+            ),
+        )
+    }
+
+    val qualityBadge = remember(host.selectedQuality) {
+        host.selectedQuality?.let { opt ->
+            val hLabel = when {
+                opt.height >= 2160 -> "4K"
+                opt.height >= 1440 -> "2K"
+                opt.height > 0 -> "${opt.height}p"
+                else -> opt.label
+            }
+            if (opt.codecHint.isNotBlank()) "$hLabel · ${opt.codecHint.uppercase()}" else hLabel
+        }
+    }
+
+    val subtitleText = remember(host.bundle, currentItem) {
+        listOf(
+            host.bundle?.author ?: currentItem.author,
+            formatViews(host.bundle?.views ?: currentItem.views),
+        ).filter { it.isNotBlank() }.joinToString(" · ")
+    }
+    // Portrait view-only meta (avoids duplicating channel name directly above the channel row)
+    val portraitMetaText = remember(host.bundle, currentItem) {
+        formatViews(host.bundle?.views ?: currentItem.views)
+    }
+
+    // Single shared TextureView-backed PlayerView (razor-sharp rounded corners during morph!)
+    val sharedPlayerView: @Composable () -> Unit = {
+        AndroidView(
+            factory = { ctx ->
+                (LayoutInflater.from(ctx).inflate(R.layout.vision_player_view, null, false) as PlayerView).apply {
+                    player = exoPlayer
+                    useController = false
+                }
+            },
+            update = { view ->
+                if (view.player !== exoPlayer) view.player = exoPlayer
+                view.setResizeMode(
+                    when {
+                        isInPip || isMiniState -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                        resizeMode == NuvioResizeMode.Fill -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+                        resizeMode == NuvioResizeMode.Zoom -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                        else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+                    },
+                )
+            },
+            modifier = Modifier.fillMaxSize(),
+        )
+    }
+
+    // Pure chrome-free video surface when in Android PiP mode
+    if (isInPip) {
+        Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+            sharedPlayerView()
+        }
+        return
+    }
+
+    // Fullscreen landscape (only when expanded)
+    if (isLandscape) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black)
+                .pointerInput(isLocked) {
+                    detectTapGestures(
+                        onPress = {
+                            tryAwaitRelease()
+                            if (holdSpeedActive) {
+                                holdSpeedActive = false
+                                host.setSpeed(preHoldSpeed)
+                                gestureFeedback = null
+                            }
+                        },
+                        onTap = {
+                            controlsVisible = !controlsVisible
+                            if (controlsVisible) bumpInteraction()
+                        },
+                        onDoubleTap = { offset ->
+                            if (latestIsLocked.value) {
+                                controlsVisible = true
+                                bumpInteraction()
+                                return@detectTapGestures
+                            }
+                            if (size.width > 0) {
+                                val stepMs = AppSettingsStore.current.doubleTapSeekSec * 1000L
+                                if (offset.x < size.width / 2f) seekBy(-stepMs) else seekBy(stepMs)
+                            }
+                        },
+                        onLongPress = {
+                            if (latestIsLocked.value) {
+                                controlsVisible = true
+                                bumpInteraction()
+                            } else if (!latestIsLive.value && AppSettingsStore.current.holdTo2xSpeed) {
+                                preHoldSpeed = latestSpeed.value
+                                holdSpeedActive = true
+                                exoPlayer.playbackParameters = PlaybackParameters(2.0f)
+                                gestureFeedback = NuvioGestureFeedback.TextFeedback(
+                                    message = "2x",
+                                    secondary = "Speed",
+                                    secondaryColor = latestPalette.value.accent,
+                                )
+                            }
+                        },
+                    )
+                }
+                .pointerInput(isLocked) {
+                    if (isLocked) return@pointerInput
+                    awaitEachGesture {
+                        val down = awaitFirstDown()
+                        val w = size.width.toFloat().takeIf { it > 0f } ?: return@awaitEachGesture
+                        val h = size.height.toFloat().takeIf { it > 0f } ?: return@awaitEachGesture
+                        val edgePad = h * 0.16f
+                        val inVertEdge = down.position.y < edgePad || down.position.y > h - edgePad
+                        val allowSideSwipes = !inVertEdge && AppSettingsStore.current.fullscreenSwipeGestures
+                        val isBrightnessSide = allowSideSwipes && down.position.x < w * 0.35f
+                        val isVolumeSide = allowSideSwipes && down.position.x > w * 0.65f
+                        val horizEdge = w * 0.08f
+                        val inBackEdge = down.position.x < horizEdge || down.position.x > w - horizEdge
+
+                        val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+                        val startVol = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / maxVol
+                        val startBright = activity?.window?.attributes?.screenBrightness?.takeIf { it >= 0f } ?: 0.5f
+                        var lastAppliedBright = startBright
+                        var lastAppliedVol = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
+
+                        var totalDx = 0f
+                        var totalDy = 0f
+                        var mode = 0
+                        val basePos = latestPositionMs.value
+                        var previewPos = basePos
+
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) break
+                            val delta = change.position - change.previousPosition
+                            totalDx += delta.x
+                            totalDy += delta.y
+                            if (mode == 0) {
+                                val slop = viewConfiguration.touchSlop
+                                val horiz = !holdSpeedActive && !inBackEdge && abs(totalDx) > slop * 2.0f && abs(totalDx) > abs(totalDy) * 1.6f
+                                val vert = !holdSpeedActive && abs(totalDy) > slop * 2.2f && abs(totalDy) > abs(totalDx) * 1.6f
+                                mode = when {
+                                    horiz && !latestIsLive.value -> 1
+                                    vert && isBrightnessSide -> 2
+                                    vert && isVolumeSide -> 3
+                                    else -> 0
+                                }
+                                if (mode == 0) continue
+                            }
+                            when (mode) {
+                                1 -> {
+                                    val dur = latestDurationMs.value
+                                    val sensSec = if (dur >= 3_600_000L) 120f else if (dur >= 1_800_000L) 90f else 60f
+                                    val raw = basePos + ((totalDx / w) * sensSec * 1000f).roundToLong()
+                                    previewPos = if (dur > 0L) raw.coerceIn(0L, dur) else raw.coerceAtLeast(0L)
+                                    gestureFeedback = NuvioGestureFeedback.TextFeedback(
+                                        formatPlayerTime(previewPos),
+                                        formatSeekDelta(previewPos - basePos),
+                                        latestPalette.value.accent,
+                                    )
+                                    feedbackTick++
+                                }
+                                2 -> {
+                                    val next = (startBright + (-totalDy / h) * 1.25f).coerceIn(0.02f, 1f)
+                                    if (abs(next - lastAppliedBright) >= 0.02f) {
+                                        lastAppliedBright = next
+                                        activity?.window?.let { win ->
+                                            win.attributes = win.attributes.apply { screenBrightness = next }
+                                        }
+                                    }
+                                    gestureFeedback = NuvioGestureFeedback.Brightness(next)
+                                    feedbackTick++
+                                }
+                                3 -> {
+                                    val next = (startVol + (-totalDy / h) * 1.25f).coerceIn(0f, 1f)
+                                    val targetVol = (next * maxVol).roundToInt().coerceIn(0, maxVol)
+                                    if (targetVol != lastAppliedVol) {
+                                        lastAppliedVol = targetVol
+                                        audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetVol, 0)
+                                    }
+                                    gestureFeedback = NuvioGestureFeedback.Volume(next)
+                                    feedbackTick++
+                                }
+                            }
+                            change.consume()
+                        }
+                        if (mode == 1 && !holdSpeedActive) host.seekTo(previewPos)
+                    }
+                },
+        ) {
+            sharedPlayerView()
+            NuvioPlayerGestureOverlay(feedback = gestureFeedback, horizontalPadding = 20.dp)
+            val safeMod = Modifier.windowInsetsPadding(WindowInsets.displayCutout)
+            if (isLocked) {
+                NuvioLockedPlayerOverlay(
+                    displayedPositionMs = displayedPositionMs,
+                    durationMs = host.durationMs,
+                    bufferedPositionMs = host.bufferedMs,
+                    showRemainingTime = showRemainingTime,
+                    showOverlay = controlsVisible,
+                    horizontalPadding = 24.dp,
+                    onUnlock = {
+                        isLocked = false
+                        controlsVisible = true
+                        bumpInteraction()
+                    },
+                    modifier = safeMod,
+                )
+            } else {
+                NuvioPlayerControlsShell(
+                    title = host.bundle?.title ?: currentItem.title,
+                    subtitle = subtitleText,
+                    qualityBadge = qualityBadge,
+                    isLive = host.bundle?.isLive == true,
+                    isPlaying = host.isPlaying,
+                    isBuffering = host.isBuffering || host.isLoadingStream,
+                    displayedPositionMs = displayedPositionMs,
+                    durationMs = host.durationMs,
+                    bufferedPositionMs = host.bufferedMs,
+                    playbackSpeed = host.playbackSpeed,
+                    resizeMode = resizeMode,
+                    isLocked = isLocked,
+                    isSaved = host.isSaved,
+                    isFullscreen = true,
+                    hasNext = host.hasNext,
+                    showRemainingTime = showRemainingTime,
+                    showControls = controlsVisible,
+                    onInteraction = ::bumpInteraction,
+                    onBack = { setFullscreen(false) },
+                    onLockToggle = {
+                        isLocked = !isLocked
+                        controlsVisible = true
+                        bumpInteraction()
+                    },
+                    onTogglePlayback = { host.togglePlayback(); bumpInteraction() },
+                    onSeekBack = { seekBy(-AppSettingsStore.current.doubleTapSeekSec * 1000L) },
+                    onSeekForward = { seekBy(AppSettingsStore.current.doubleTapSeekSec * 1000L) },
+                    onSkipNext = { host.skipNext() },
+                    onQualityClick = { showQualitySheet = true },
+                    onSpeedClick = { showSpeedSheet = true },
+                    onResizeClick = {
+                        resizeMode = resizeMode.next()
+                        showTransientFeedback(NuvioGestureFeedback.TextFeedback(message = resizeMode.label))
+                    },
+                    onQueueClick = { showQueueSheet = true },
+                    onSaveClick = { host.toggleSaved() },
+                    onFullscreenToggle = { setFullscreen(false) },
+                    onRuntimeClick = { showRemainingTime = !showRemainingTime },
+                    onScrubChange = { pos -> scrubPosMs = pos; bumpInteraction() },
+                    onScrubFinished = { pos -> host.seekTo(pos); scrubPosMs = null; bumpInteraction() },
+                    horizontalPadding = 20.dp,
+                    modifier = safeMod,
+                )
+            }
+        }
+    } else {
+        // Portrait unified morph layout (full player <-> YouTube floating rounded mini-player!)
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val screenW = maxWidth
+            val screenH = maxHeight
+            val statusTop = with(density) { WindowInsets.statusBars.getTop(this).toDp() }
+            val navBottom = with(density) { WindowInsets.navigationBars.getBottom(this).toDp() }
+
+            val fullVideoW = screenW
+            val fullVideoH = screenW * 9f / 16f
+            val fullX = 0.dp
+            val fullY = statusTop
+
+            val miniBottomOffset = if (showNavbarBehindMini) MiniMarginBottomAboveNav else 16.dp
+            val miniBaseX = if (miniDockRight.value) {
+                screenW - MiniWidth - MiniMarginEnd
+            } else {
+                MiniMarginEnd
+            }
+            val miniBaseY = screenH - navBottom - miniBottomOffset - MiniHeight
+
+            val videoW = lerp(MiniWidth, fullVideoW, expand)
+            val videoH = lerp(MiniHeight, fullVideoH, expand)
+            val videoX = lerp(miniBaseX, fullX, expand) + with(density) { (miniExtraX.value * (1f - expand)).toDp() }
+            val videoY = lerp(miniBaseY, fullY, expand) + with(density) { (miniExtraY.value * (1f - expand)).toDp() }
+            val videoCorner = lerp(MiniCornerRadius, 0.dp, expand)
+            val collapseDistancePx = with(density) { (miniBaseY - fullY).toPx().coerceAtLeast(220f) }
+
+            val bgAlpha = expand.coerceIn(0f, 1f)
+            val detailsAlpha = ((expand - 0.35f) / 0.65f).coerceIn(0f, 1f)
+            val fullControlsAlpha = ((expand - 0.65f) / 0.35f).coerceIn(0f, 1f)
+            val miniControlsAlpha = ((0.35f - expand) / 0.35f).coerceIn(0f, 1f)
+
+            // Smooth backdrop + optional subtle Ambient Mode glow behind portrait player
+            if (bgAlpha > 0.01f) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(palette.background.copy(alpha = bgAlpha)),
+                ) {
+                    if (appSettings.ambientMode && bgAlpha > 0.25f) {
+                        val ambientUrl = remember(currentItem.id, currentItem.thumbnail) {
+                            if (currentItem.id.length == 11) {
+                                "https://i.ytimg.com/vi/${currentItem.id}/hqdefault.jpg"
+                            } else {
+                                currentItem.thumbnail
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(fullY + fullVideoH + 220.dp)
+                                .graphicsLayer { alpha = (bgAlpha * 0.46f).coerceIn(0f, 0.46f) },
+                        ) {
+                            AsyncImage(
+                                model = ambientUrl,
+                                contentDescription = null,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .graphicsLayer {
+                                        scaleX = 1.35f
+                                        scaleY = 1.35f
+                                    }
+                                    .then(
+                                        if (android.os.Build.VERSION.SDK_INT >= 31) Modifier.blur(56.dp)
+                                        else Modifier
+                                    ),
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(
+                                        Brush.verticalGradient(
+                                            colors = listOf(
+                                                palette.background.copy(alpha = 0.55f),
+                                                Color.Transparent,
+                                                palette.background.copy(alpha = 0.72f),
+                                                palette.background,
+                                            ),
+                                        ),
+                                    ),
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Portrait bottom area: switches smoothly between Details/Up Next and in-place Synced Lyrics
+            if (detailsAlpha > 0.01f) {
+                val detailsOffsetY = videoY + videoH
+                val detailsHeight = (screenH - fullY - fullVideoH).coerceAtLeast(100.dp)
+                AnimatedContent(
+                    targetState = showLyricsPanel,
+                    transitionSpec = { fadeIn() togetherWith fadeOut() },
+                    label = "player_bottom_panel",
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(detailsHeight)
+                        .offset { IntOffset(0, with(density) { detailsOffsetY.roundToPx() }) }
+                        .graphicsLayer { alpha = detailsAlpha },
+                ) { showingLyrics ->
+                    if (showingLyrics) {
+                        SyncedLyricsPanel(
+                            lyrics = lyricsResult,
+                            isLoading = isLoadingLyrics,
+                            positionMs = host.positionMs,
+                            bottomPadding = navBottom + 16.dp,
+                            onSeek = { targetMs -> host.seekTo(targetMs) },
+                            onClose = { showLyricsPanel = false },
+                        )
+                    } else {
+                        LazyColumn(
+                            state = portraitListState,
+                            contentPadding = PaddingValues(bottom = navBottom + 24.dp),
+                            modifier = Modifier.fillMaxSize(),
+                        ) {
+                    item {
+                        Column(modifier = Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 8.dp)) {
+                            // 1. Title + Quality badge + View count
+                            AnimatedContent(
+                                targetState = currentItem.id,
+                                transitionSpec = {
+                                    (fadeIn(tween(240)) + slideInVertically(tween(240)) { it / 8 }) togetherWith
+                                        fadeOut(tween(140))
+                                },
+                                label = "player_title_transition",
+                            ) { _ ->
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable { showDescriptionSheet = true }
+                                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                                ) {
+                                    Text(
+                                        text = host.bundle?.title ?: currentItem.title,
+                                        style = MaterialTheme.typography.titleLarge.copy(fontSize = 17.sp),
+                                        color = palette.textPrimary,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Spacer(Modifier.height(5.dp))
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        if (qualityBadge != null || host.bundle?.isLive == true) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(6.dp))
+                                                    .background(if (host.bundle?.isLive == true) Color(0xFFDC2626) else palette.surfaceCard)
+                                                    .border(
+                                                        0.5.dp,
+                                                        if (host.bundle?.isLive == true) Color.Transparent else palette.borderStrong,
+                                                        RoundedCornerShape(6.dp),
+                                                    )
+                                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                                            ) {
+                                                Text(
+                                                    text = if (host.bundle?.isLive == true) "LIVE" else qualityBadge.orEmpty(),
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                                    color = if (host.bundle?.isLive == true) Color.White else palette.textSecondary,
+                                                )
+                                            }
+                                        }
+                                        if (portraitMetaText.isNotBlank()) {
+                                            Text(
+                                                text = portraitMetaText,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = palette.textMuted,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                            )
+                                        }
+                                        Text(
+                                            text = "...more",
+                                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                                            color = palette.textSecondary,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(12.dp))
+
+                            // 2. Action pills row (ABOVE channel row)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState())
+                                    .padding(horizontal = 16.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    PlayerSquirclePill(
+                                        icon = if (host.reaction == 1) VisionIcons.ThumbUp else VisionIcons.ThumbUp,
+                                        label = "Like",
+                                        active = host.reaction == 1,
+                                        onClick = {
+                                            val wasLiked = host.reaction == 1
+                                            host.toggleLike()
+                                            if (!wasLiked) likeBurstKey++
+                                        },
+                                    )
+                                    ConfettiBurst(
+                                        burstKey = likeBurstKey,
+                                        accentColor = palette.accent,
+                                        modifier = Modifier.matchParentSize(),
+                                    )
+                                }
+                                PlayerSquirclePill(
+                                    icon = if (host.reaction == -1) VisionIcons.ThumbDown else VisionIcons.ThumbDown,
+                                    label = "Dislike",
+                                    active = host.reaction == -1,
+                                    onClick = { host.toggleDislike() },
+                                )
+                                PlayerSquirclePill(
+                                    icon = if (host.isSaved) VisionIcons.Heart else VisionIcons.Heart,
+                                    label = if (host.isSaved) "Saved" else "Save",
+                                    active = host.isSaved,
+                                    onClick = { host.toggleSaved() },
+                                )
+                                PlayerSquirclePill(
+                                    icon = VisionIcons.Share,
+                                    label = "Share",
+                                    onClick = {
+                                        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                            type = "text/plain"
+                                            putExtra(Intent.EXTRA_SUBJECT, host.bundle?.title ?: currentItem.title)
+                                            putExtra(Intent.EXTRA_TEXT, "https://youtu.be/${currentItem.id}")
+                                        }
+                                        context.startActivity(Intent.createChooser(sendIntent, "Share video"))
+                                    },
+                                )
+                                PlayerSquirclePill(
+                                    icon = VisionIcons.Comments,
+                                    label = "Comments",
+                                    onClick = { showCommentsSheet = true },
+                                )
+                                if (appSettings.showLyricsButton) {
+                                    PlayerSquirclePill(
+                                        icon = VisionIcons.Lyrics,
+                                        label = "Lyrics",
+                                        active = showLyricsPanel,
+                                        onClick = {
+                                            likeBurstKey = 0
+                                            subBurstKey = 0
+                                            showLyricsPanel = true
+                                        },
+                                    )
+                                }
+                            }
+
+                            // 3. Clickable channel row + inline Subscribe pill
+                            AnimatedContent(
+                                targetState = currentItem.id,
+                                transitionSpec = {
+                                    (fadeIn(tween(240)) + slideInVertically(tween(240)) { it / 8 }) togetherWith
+                                        fadeOut(tween(140))
+                                },
+                                label = "player_channel_transition",
+                            ) { _ ->
+                                val chName = host.bundle?.author?.ifBlank { currentItem.author } ?: currentItem.author
+                                val chUrl = host.bundle?.uploaderUrl?.ifBlank { currentItem.uploaderUrl } ?: currentItem.uploaderUrl
+                                val chAvatar = host.bundle?.uploaderAvatar?.ifBlank { currentItem.uploaderAvatar } ?: currentItem.uploaderAvatar
+                                val chSubs = host.bundle?.uploaderSubscribers ?: -1L
+                                val chVerified = host.bundle?.uploaderVerified ?: false
+                                if (chName.isNotBlank()) {
+                                    var isSub by remember(currentItem.id, chUrl, chName, subscriptionsVersion) {
+                                        mutableStateOf(TasteStore.isSubscribed(chUrl, chName))
+                                    }
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 16.dp, end = 16.dp, top = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .clickable {
+                                                    host.minimize()
+                                                    onOpenChannel(ChannelNavRequest(name = chName, url = chUrl, avatar = chAvatar))
+                                                }
+                                                .padding(vertical = 2.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(34.dp)
+                                                    .clip(CircleShape)
+                                                    .background(palette.surfaceCard),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                if (chAvatar.isNotBlank()) {
+                                                    AsyncImage(
+                                                        model = chAvatar,
+                                                        contentDescription = chName,
+                                                        contentScale = ContentScale.Crop,
+                                                        modifier = Modifier.fillMaxSize(),
+                                                    )
+                                                } else {
+                                                    Text(
+                                                        chName.take(1).uppercase(),
+                                                        style = MaterialTheme.typography.labelLarge,
+                                                        color = palette.textPrimary,
+                                                    )
+                                                }
+                                            }
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = chName,
+                                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                                    color = palette.textPrimary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                )
+                                                if (chSubs >= 0L) {
+                                                    Text(
+                                                        text = formatSubscribers(chSubs),
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = palette.textMuted,
+                                                        maxLines = 1,
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        Spacer(Modifier.width(8.dp))
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(40.dp))
+                                                    .background(if (isSub) palette.surfaceCard else palette.accent)
+                                                    .border(
+                                                        0.5.dp,
+                                                        if (isSub) palette.borderStrong else Color.Transparent,
+                                                        RoundedCornerShape(40.dp),
+                                                    )
+                                                    .clickable {
+                                                        val nowSub = TasteStore.toggleSubscribe(
+                                                            SubscribedChannel(
+                                                                url = chUrl,
+                                                                name = chName,
+                                                                avatar = chAvatar,
+                                                                subscriberCount = chSubs,
+                                                                verified = chVerified,
+                                                            )
+                                                        )
+                                                        isSub = nowSub
+                                                        if (nowSub) subBurstKey++
+                                                        onSubscriptionsChanged()
+                                                    }
+                                                    .padding(horizontal = 14.dp, vertical = 7.dp),
+                                            ) {
+                                                Text(
+                                                    text = if (isSub) "Subscribed" else "Subscribe",
+                                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                                    color = if (isSub) palette.textPrimary else palette.onAccent,
+                                                )
+                                            }
+                                            ConfettiBurst(
+                                                burstKey = subBurstKey,
+                                                accentColor = palette.accent,
+                                                modifier = Modifier.matchParentSize(),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            // 4. Filter pills row (no "Related" label, exact same squircle style as Like/Dislike pills)
+                            Spacer(Modifier.height(14.dp))
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = 16.dp),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                items(relatedChips, key = { it.id }) { chip ->
+                                    val isSelected = chip.id == activeChip?.id
+                                    val bgColor by animateColorAsState(
+                                        targetValue = if (isSelected) palette.overlaySelected else palette.surface,
+                                        animationSpec = tween(180),
+                                        label = "chip_bg",
+                                    )
+                                    val textColor by animateColorAsState(
+                                        targetValue = if (isSelected) palette.textPrimary else palette.textSecondary,
+                                        animationSpec = tween(180),
+                                        label = "chip_text",
+                                    )
+                                    val borderColor by animateColorAsState(
+                                        targetValue = if (isSelected) palette.borderSelected else palette.borderDefault,
+                                        animationSpec = tween(180),
+                                        label = "chip_border",
+                                    )
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(NuvioRadius.lg))
+                                            .background(bgColor)
+                                            .border(0.75.dp, borderColor, RoundedCornerShape(NuvioRadius.lg))
+                                            .clickable { selectedChipId = chip.id }
+                                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    ) {
+                                        Text(
+                                            text = chip.label,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                            color = textColor,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                        )
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(4.dp))
+                        }
+                    }
+
+                    if (isLoadingChipVideos && displayedRelatedVideos.isEmpty()) {
+                        item(key = "related_loading") {
+                            Box(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 36.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                CircularProgressIndicator(
+                                    color = palette.accent,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(24.dp),
+                                )
+                            }
+                        }
+                    } else if (displayedRelatedVideos.isEmpty()) {
+                        item(key = "related_empty") {
+                            Box(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = 32.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = "No videos found for this filter",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = palette.textMuted,
+                                )
+                            }
+                        }
+                    } else {
+                        itemsIndexed(
+                            items = displayedRelatedVideos,
+                            key = { _, item -> "rel_${activeChip?.id ?: "all"}_${item.id}" },
+                        ) { _, item ->
+                            VideoFeedCard(
+                                item = item,
+                                onClick = {
+                                    controlsVisible = false
+                                    host.playRelated(item, fromList = displayedRelatedVideos)
+                                    scope.launch { portraitListState.animateScrollToItem(0) }
+                                },
+                                onChannelClick = if (item.author.isNotBlank() || item.uploaderUrl.isNotBlank()) {
+                                    {
+                                        host.minimize()
+                                        onOpenChannel(
+                                            ChannelNavRequest(
+                                                name = item.author,
+                                                url = item.uploaderUrl,
+                                                avatar = item.uploaderAvatar,
+                                            ),
+                                        )
+                                    }
+                                } else null,
+                                modifier = Modifier.animateItem(
+                                    fadeInSpec = tween(220),
+                                    fadeOutSpec = tween(140),
+                                ),
+                            )
+                        }
+                    }
+                        }
+                    }
+                }
+            }
+
+            // THE SINGLE LIVE MORPHING VIDEO BOX (full 16:9 <-> YouTube floating rounded mini-player!)
+            val miniShape = RoundedCornerShape(videoCorner)
+            Box(
+                modifier = Modifier
+                    .offset { IntOffset(with(density) { videoX.roundToPx() }, with(density) { videoY.roundToPx() }) }
+                    .width(videoW)
+                    .height(videoH)
+                    .shadow(
+                        elevation = lerp(14.dp, 0.dp, expand),
+                        shape = miniShape,
+                        clip = false,
+                    )
+                    .clip(miniShape)
+                    .background(Color.Black)
+                    .then(
+                        if (expand < 0.85f) {
+                            Modifier.border(1.dp, NuvioSurfaceEdge, miniShape)
+                        } else Modifier,
+                    )
+                    .pointerInput(isLocked, host.isMinimized) {
+                        if (host.isMinimized) {
+                            // Mini-player mode: tap to expand, drag freely across corners (or swipe down to close!)
+                            detectTapGestures(
+                                onTap = {
+                                    controlsVisible = true
+                                    bumpInteraction()
+                                    host.expand()
+                                },
+                            )
+                        } else {
+                            detectTapGestures(
+                                onPress = {
+                                    tryAwaitRelease()
+                                    if (holdSpeedActive) {
+                                        holdSpeedActive = false
+                                        host.setSpeed(preHoldSpeed)
+                                        gestureFeedback = null
+                                    }
+                                },
+                                onTap = {
+                                    controlsVisible = !controlsVisible
+                                    if (controlsVisible) bumpInteraction()
+                                },
+                                onDoubleTap = { offset ->
+                                    if (latestIsLocked.value) {
+                                        controlsVisible = true
+                                        bumpInteraction()
+                                        return@detectTapGestures
+                                    }
+                                    if (size.width > 0) {
+                                        val stepMs = AppSettingsStore.current.doubleTapSeekSec * 1000L
+                                        if (offset.x < size.width / 2f) seekBy(-stepMs) else seekBy(stepMs)
+                                    }
+                                },
+                                onLongPress = {
+                                    if (latestIsLocked.value) {
+                                        controlsVisible = true
+                                        bumpInteraction()
+                                    } else if (!latestIsLive.value && AppSettingsStore.current.holdTo2xSpeed) {
+                                        preHoldSpeed = latestSpeed.value
+                                        holdSpeedActive = true
+                                        exoPlayer.playbackParameters = PlaybackParameters(2.0f)
+                                        gestureFeedback = NuvioGestureFeedback.TextFeedback(
+                                            message = "2x",
+                                            secondary = "Speed",
+                                            secondaryColor = latestPalette.value.accent,
+                                        )
+                                    }
+                                },
+                            )
+                        }
+                    }
+                    .pointerInput(host.isMinimized, isLocked) {
+                        if (host.isMinimized) {
+                            // Free-floating drag on the YouTube mini-player window!
+                            val maxRightPx = with(density) { (screenW - MiniWidth - MiniMarginEnd * 2).toPx() }
+                            val maxUpPx = with(density) { (miniBaseY - statusTop - 16.dp).toPx().coerceAtLeast(100f) }
+                            val dismissDownPx = with(density) { 100.dp.toPx() }
+                            detectDragGestures(
+                                onDragEnd = {
+                                    if (miniExtraY.value > dismissDownPx) {
+                                        host.close()
+                                    } else {
+                                        // Snap horizontally to nearest edge like YouTube's new mini-player!
+                                        val currentX = (if (miniDockRight.value) maxRightPx else 0f) + miniExtraX.value
+                                        val dockRight = currentX > maxRightPx / 2f
+                                        miniDockRight.value = dockRight
+                                        scope.launch {
+                                            miniExtraX.animateTo(
+                                                0f,
+                                                spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+                                            )
+                                        }
+                                        val clampedY = miniExtraY.value.coerceIn(-maxUpPx, 0f)
+                                        scope.launch {
+                                            miniExtraY.animateTo(
+                                                clampedY,
+                                                spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+                                            )
+                                        }
+                                    }
+                                },
+                                onDrag = { change, dragAmount ->
+                                    change.consume()
+                                    scope.launch {
+                                        miniExtraX.snapTo(miniExtraX.value + dragAmount.x)
+                                        miniExtraY.snapTo((miniExtraY.value + dragAmount.y).coerceIn(-maxUpPx, dismissDownPx * 1.6f))
+                                    }
+                                },
+                            )
+                        } else if (!isLocked) {
+                            // Expanded portrait: drag down smoothly morphs 1:1 into floating mini-player!
+                            awaitEachGesture {
+                                val down = awaitFirstDown()
+                                val w = size.width.toFloat().takeIf { it > 0f } ?: return@awaitEachGesture
+                                val horizEdge = w * 0.08f
+                                val inBackEdge = down.position.x < horizEdge || down.position.x > w - horizEdge
+                                var totalDx = 0f
+                                var totalDy = 0f
+                                var mode = 0 // 0=none, 1=seek, 2=collapse-morph
+                                val basePos = latestPositionMs.value
+                                var previewPos = basePos
+
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                    if (!change.pressed) break
+                                    val d = change.position - change.previousPosition
+                                    totalDx += d.x
+                                    totalDy += d.y
+                                    if (mode == 0) {
+                                        val slop = viewConfiguration.touchSlop
+                                        val horiz = !holdSpeedActive && !inBackEdge && abs(totalDx) > slop * 2f && abs(totalDx) > abs(totalDy) * 1.5f
+                                        val vertDown = !holdSpeedActive && totalDy > slop * 1.6f && abs(totalDy) > abs(totalDx) * 1.3f
+                                        mode = when {
+                                            vertDown -> 2
+                                            horiz && !latestIsLive.value -> 1
+                                            else -> 0
+                                        }
+                                        if (mode == 0) continue
+                                    }
+                                    when (mode) {
+                                        1 -> {
+                                            val dur = latestDurationMs.value
+                                            val sensSec = if (dur >= 3_600_000L) 120f else if (dur >= 1_800_000L) 90f else 60f
+                                            val raw = basePos + ((totalDx / w) * sensSec * 1000f).roundToLong()
+                                            previewPos = if (dur > 0L) raw.coerceIn(0L, dur) else raw.coerceAtLeast(0L)
+                                            gestureFeedback = NuvioGestureFeedback.TextFeedback(
+                                                formatPlayerTime(previewPos),
+                                                formatSeekDelta(previewPos - basePos),
+                                                latestPalette.value.accent,
+                                            )
+                                            feedbackTick++
+                                        }
+                                        2 -> {
+                                            val nextExpand = (1f - (totalDy / collapseDistancePx)).coerceIn(0f, 1f)
+                                            scope.launch { expandAnim.snapTo(nextExpand) }
+                                        }
+                                    }
+                                    change.consume()
+                                }
+                                when (mode) {
+                                    1 -> if (!holdSpeedActive) host.seekTo(previewPos)
+                                    2 -> {
+                                        if (expandAnim.value < 0.78f) {
+                                            controlsVisible = false
+                                            host.minimize()
+                                        } else {
+                                            scope.launch {
+                                                expandAnim.animateTo(
+                                                    1f,
+                                                    spring(dampingRatio = 0.88f, stiffness = Spring.StiffnessMediumLow),
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+            ) {
+                sharedPlayerView()
+
+                // Smooth crossfading thumbnail backdrop while switching videos (no frozen previous frame!)
+                val showTransitionCover = (host.isVideoTransitioning || host.isLoadingStream) && host.errorMsg == null
+                val coverThumbCandidates = remember(currentItem.id, currentItem.thumbnail) {
+                    if (currentItem.id.length == 11) {
+                        listOf(
+                            "https://i.ytimg.com/vi/${currentItem.id}/maxresdefault.jpg",
+                            "https://i.ytimg.com/vi/${currentItem.id}/sddefault.jpg",
+                            currentItem.thumbnail,
+                        ).distinct()
+                    } else {
+                        listOf(currentItem.thumbnail)
+                    }
+                }
+                var coverThumbIdx by remember(coverThumbCandidates) { mutableIntStateOf(0) }
+                val coverThumb = coverThumbCandidates.getOrElse(coverThumbIdx) { currentItem.thumbnail }
+                AnimatedVisibility(
+                    visible = showTransitionCover,
+                    enter = fadeIn(tween(180)),
+                    exit = fadeOut(tween(320)),
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
+                        AsyncImage(
+                            model = coverThumb,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            onError = {
+                                if (coverThumbIdx < coverThumbCandidates.lastIndex) coverThumbIdx++
+                            },
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(Color.Black.copy(alpha = 0.32f)),
+                        )
+                        if (!controlsVisible || isLocked || fullControlsAlpha <= 0.5f) {
+                            CircularProgressIndicator(
+                                color = palette.accent,
+                                strokeWidth = 2.5.dp,
+                                modifier = Modifier.align(Alignment.Center).size(30.dp),
+                            )
+                        }
+                    }
+                }
+
+                // Expanded portrait controls & gestures
+                if (fullControlsAlpha > 0.01f && !latestIsMinimized.value) {
+                    Box(Modifier.fillMaxSize().graphicsLayer { alpha = fullControlsAlpha }) {
+                        NuvioPlayerGestureOverlay(feedback = gestureFeedback, horizontalPadding = 10.dp)
+                        if (isLocked) {
+                            NuvioLockedPlayerOverlay(
+                                displayedPositionMs = displayedPositionMs,
+                                durationMs = host.durationMs,
+                                bufferedPositionMs = host.bufferedMs,
+                                showRemainingTime = showRemainingTime,
+                                showOverlay = controlsVisible,
+                                horizontalPadding = 14.dp,
+                                onUnlock = {
+                                    isLocked = false
+                                    controlsVisible = true
+                                    bumpInteraction()
+                                },
+                            )
+                        } else {
+                            NuvioPlayerControlsShell(
+                                title = host.bundle?.title ?: currentItem.title,
+                                subtitle = subtitleText,
+                                qualityBadge = qualityBadge,
+                                isLive = host.bundle?.isLive == true,
+                                isPlaying = host.isPlaying,
+                                isBuffering = host.isBuffering || host.isLoadingStream,
+                                displayedPositionMs = displayedPositionMs,
+                                durationMs = host.durationMs,
+                                bufferedPositionMs = host.bufferedMs,
+                                playbackSpeed = host.playbackSpeed,
+                                resizeMode = resizeMode,
+                                isLocked = isLocked,
+                                isSaved = host.isSaved,
+                                isFullscreen = false,
+                                hasNext = host.hasNext,
+                                showRemainingTime = showRemainingTime,
+                                showControls = controlsVisible,
+                                onInteraction = ::bumpInteraction,
+                                onBack = { requestMinimize() },
+                                onLockToggle = {
+                                    isLocked = !isLocked
+                                    controlsVisible = true
+                                    bumpInteraction()
+                                },
+                                onTogglePlayback = { host.togglePlayback(); bumpInteraction() },
+                                onSeekBack = { seekBy(-AppSettingsStore.current.doubleTapSeekSec * 1000L) },
+                                onSeekForward = { seekBy(AppSettingsStore.current.doubleTapSeekSec * 1000L) },
+                                onSkipNext = { host.skipNext() },
+                                onQualityClick = { showQualitySheet = true },
+                                onSpeedClick = { showSpeedSheet = true },
+                                onResizeClick = {
+                                    resizeMode = resizeMode.next()
+                                    showTransientFeedback(NuvioGestureFeedback.TextFeedback(message = resizeMode.label))
+                                },
+                                onQueueClick = { showQueueSheet = true },
+                                onSaveClick = { host.toggleSaved() },
+                                onFullscreenToggle = { setFullscreen(true) },
+                                onRuntimeClick = { showRemainingTime = !showRemainingTime },
+                                onScrubChange = { pos -> scrubPosMs = pos; bumpInteraction() },
+                                onScrubFinished = { pos -> host.seekTo(pos); scrubPosMs = null; bumpInteraction() },
+                                showTimeline = false,
+                                horizontalPadding = 12.dp,
+                            )
+                        }
+
+                        host.errorMsg?.let { msg ->
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier
+                                    .align(Alignment.Center)
+                                    .background(Color(0xD9000000), RoundedCornerShape(12.dp))
+                                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                            ) {
+                                Text(
+                                    text = msg,
+                                    color = palette.danger,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(40.dp))
+                                        .background(palette.accent)
+                                        .clickable { host.retryCurrent() }
+                                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                                ) {
+                                    Text(
+                                        text = "Retry",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = palette.onAccent,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // NEW YouTube-style floating mini-player translucent overlay controls!
+                if (miniControlsAlpha > 0.01f) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .graphicsLayer { alpha = miniControlsAlpha }
+                            .background(Color.Black.copy(alpha = 0.22f)),
+                    ) {
+                        // Centered circular Play/Pause
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.56f))
+                                .clickable { host.togglePlayback() },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            if (host.isBuffering || host.isLoadingStream) {
+                                CircularProgressIndicator(
+                                    color = Color.White,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = if (host.isPlaying) VisionIcons.Pause else VisionIcons.Play,
+                                    contentDescription = if (host.isPlaying) "Pause" else "Play",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            }
+                        }
+
+                        // Top-right close X button
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(6.dp)
+                                .size(26.dp)
+                                .clip(CircleShape)
+                                .background(Color.Black.copy(alpha = 0.6f))
+                                .clickable { host.close() },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = VisionIcons.Close,
+                                contentDescription = "Close mini-player",
+                                tint = Color.White,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+
+                        // Slim bottom progress line
+                        val frac = if (host.durationMs > 0L) {
+                            (host.positionMs.toFloat() / host.durationMs.toFloat()).coerceIn(0f, 1f)
+                        } else 0f
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .height(2.5.dp)
+                                .background(Color.White.copy(alpha = 0.25f)),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(frac)
+                                    .fillMaxHeight()
+                                    .background(palette.accent),
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Always-visible, interactive YouTube-style bottom-edge progress bar in portrait mode
+            // Positioned right across the video/details seam so the circular thumb is never clipped!
+            if (fullControlsAlpha > 0.2f && !host.isMinimized && host.bundle?.isLive != true) {
+                YouTubeEdgeProgressBar(
+                    displayedPositionMs = displayedPositionMs,
+                    durationMs = host.durationMs,
+                    bufferedPositionMs = host.bufferedMs,
+                    controlsVisible = controlsVisible,
+                    interactive = !isLocked,
+                    accentColor = palette.accent,
+                    onScrubChange = { pos ->
+                        scrubPosMs = pos
+                        bumpInteraction()
+                    },
+                    onScrubFinished = { pos ->
+                        host.seekTo(pos)
+                        scrubPosMs = null
+                        bumpInteraction()
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .offset {
+                            IntOffset(
+                                x = 0,
+                                y = with(density) { (videoY + videoH - 14.dp).roundToPx() },
+                            )
+                        }
+                        .graphicsLayer { alpha = fullControlsAlpha },
+                )
+            }
+        }
+    }
+
+    if (showDescriptionSheet) {
+        VideoDescriptionSheet(
+            title = host.bundle?.title ?: currentItem.title,
+            author = host.bundle?.author?.ifBlank { currentItem.author } ?: currentItem.author,
+            views = host.bundle?.views ?: currentItem.views,
+            durationSec = host.bundle?.durationSec ?: currentItem.durationSec,
+            qualityLabel = if (host.bundle?.isLive == true) "LIVE" else qualityBadge.orEmpty(),
+            rawDescription = host.bundle?.description.orEmpty(),
+            isLoading = host.isLoadingStream && host.bundle == null,
+            onDismiss = { showDescriptionSheet = false },
+            onSeek = { targetMs -> host.seekTo(targetMs) },
+        )
+    }
+
+    if (showCommentsSheet) {
+        CommentsBottomSheet(
+            videoId = currentItem.id,
+            onDismiss = { showCommentsSheet = false },
+            onSeek = { targetMs -> host.seekTo(targetMs) },
+            onOpenChannel = { ch ->
+                showCommentsSheet = false
+                host.minimize()
+                onOpenChannel(ch)
+            },
+        )
+    }
+
+    if (showQualitySheet) {
+        val qualities = host.bundle?.qualities.orEmpty()
+        NuvioFloatingBottomSheet(
+            onDismissRequest = { showQualitySheet = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        ) {
+            Column(modifier = Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 14.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+                ) {
+                    Icon(VisionIcons.Quality, null, tint = palette.accent, modifier = Modifier.size(20.dp))
+                    Text("Video Quality", style = MaterialTheme.typography.titleLarge, color = palette.textPrimary)
+                }
+                if (qualities.isEmpty()) {
+                    Text(
+                        text = if (host.bundle?.isLive == true) "Adaptive HLS (Live)" else "No selectable qualities",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = palette.textMuted,
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
+                    )
+                } else {
+                    qualities.forEach { opt ->
+                        val active = host.selectedQuality?.label == opt.label
+                        val label = if (opt.codecHint.isNotBlank()) "${opt.label} · ${opt.codecHint.uppercase()}" else opt.label
+                        NuvioSheetActionRow(
+                            title = label,
+                            selected = active,
+                            onClick = {
+                                if (!active) host.playOption(opt, exoPlayer.currentPosition)
+                                showQualitySheet = false
+                            },
+                            trailingContent = if (active) {
+                                { Icon(VisionIcons.Check, null, tint = palette.accent, modifier = Modifier.size(20.dp)) }
+                            } else null,
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (showSpeedSheet) {
+        NuvioFloatingBottomSheet(
+            onDismissRequest = { showSpeedSheet = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        ) {
+            Column(modifier = Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 14.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+                ) {
+                    Icon(VisionIcons.Speed, null, tint = palette.accent, modifier = Modifier.size(20.dp))
+                    Text("Playback Speed", style = MaterialTheme.typography.titleLarge, color = palette.textPrimary)
+                }
+                SpeedOptions.forEach { spd ->
+                    val active = abs(host.playbackSpeed - spd) < 0.01f
+                    NuvioSheetActionRow(
+                        title = if (spd == 1.0f) "Normal (1x)" else formatSpeedLabel(spd),
+                        selected = active,
+                        onClick = {
+                            host.setSpeed(spd)
+                            showSpeedSheet = false
+                        },
+                        trailingContent = if (active) {
+                            { Icon(VisionIcons.Check, null, tint = palette.accent, modifier = Modifier.size(20.dp)) }
+                        } else null,
+                    )
+                }
+            }
+        }
+    }
+
+    if (showQueueSheet) {
+        NuvioFloatingBottomSheet(
+            onDismissRequest = { showQueueSheet = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        ) {
+            Column(modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp).padding(top = 6.dp, bottom = 12.dp)) {
+                Text(
+                    text = "Up Next (${host.queue.size})",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = palette.textPrimary,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+                )
+                LazyColumn {
+                    itemsIndexed(host.queue, key = { idx, item -> "sheet_${idx}_${item.id}" }) { idx, item ->
+                        QueueTrackRow(
+                            item = item,
+                            isPlaying = idx == host.currentIndex,
+                            onClick = {
+                                host.playAt(idx)
+                                showQueueSheet = false
+                            },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@kotlin.OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun VideoDescriptionSheet(
+    title: String,
+    author: String,
+    views: Long,
+    durationSec: Long,
+    qualityLabel: String,
+    rawDescription: String,
+    isLoading: Boolean,
+    onDismiss: () -> Unit,
+    onSeek: (Long) -> Unit,
+) {
+    val palette = MaterialTheme.nuvioPalette
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+
+    fun dismissSmoothly(after: (() -> Unit)? = null) {
+        scope.launch {
+            runCatching { sheetState.hide() }
+            onDismiss()
+            after?.invoke()
+        }
+    }
+
+    val plainDescription = remember(rawDescription) {
+        if (rawDescription.isBlank()) ""
+        else {
+            runCatching {
+                Html.fromHtml(rawDescription, Html.FROM_HTML_MODE_LEGACY).toString()
+            }.getOrDefault(rawDescription).trim()
+        }
+    }
+
+    val annotated = remember(plainDescription, palette.accent, palette.textPrimary) {
+        buildAnnotatedString {
+            append(plainDescription)
+            val tsRe = Regex("""\b(?:(\d{1,2}):)?([0-5]?\d):([0-5]\d)\b""")
+            val urlRe = Regex("""https?://[^\s<>"]+""")
+            tsRe.findAll(plainDescription).forEach { m ->
+                val h = m.groupValues[1].toLongOrNull() ?: 0L
+                val min = m.groupValues[2].toLongOrNull() ?: 0L
+                val sec = m.groupValues[3].toLongOrNull() ?: 0L
+                val ms = (h * 3600L + min * 60L + sec) * 1000L
+                addStyle(
+                    SpanStyle(color = palette.accent, fontWeight = FontWeight.SemiBold),
+                    m.range.first,
+                    m.range.last + 1,
+                )
+                addStringAnnotation("TS", ms.toString(), m.range.first, m.range.last + 1)
+            }
+            urlRe.findAll(plainDescription).forEach { m ->
+                addStyle(
+                    SpanStyle(
+                        color = palette.accent,
+                        textDecoration = TextDecoration.Underline,
+                    ),
+                    m.range.first,
+                    m.range.last + 1,
+                )
+                addStringAnnotation("URL", m.value, m.range.first, m.range.last + 1)
+            }
+        }
+    }
+
+    NuvioFloatingBottomSheet(
+        onDismissRequest = { onDismiss() },
+        sheetState = sheetState,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(460.dp)
+                .padding(horizontal = 18.dp, vertical = 6.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = "Description",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = palette.textPrimary,
+                )
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .background(palette.surfaceCard)
+                        .clickable { dismissSmoothly() },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(VisionIcons.Close, "Close description", tint = palette.textPrimary, modifier = Modifier.size(16.dp))
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = palette.textPrimary,
+            )
+            Spacer(Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                listOfNotNull(
+                    formatViews(views).takeIf { it.isNotBlank() },
+                    if (durationSec > 0L) formatDuration(durationSec) else null,
+                    qualityLabel.takeIf { it.isNotBlank() },
+                    author.takeIf { it.isNotBlank() },
+                ).forEach { chipText ->
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(NuvioRadius.lg))
+                            .background(palette.surface)
+                            .border(0.75.dp, palette.borderDefault, RoundedCornerShape(NuvioRadius.lg))
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                    ) {
+                        Text(
+                            text = chipText,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = palette.textSecondary,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(palette.surface)
+                    .border(0.75.dp, palette.borderDefault, RoundedCornerShape(14.dp))
+                    .padding(14.dp),
+            ) {
+                when {
+                    isLoading -> {
+                        CircularProgressIndicator(
+                            color = palette.accent,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.align(Alignment.Center).size(24.dp),
+                        )
+                    }
+                    plainDescription.isBlank() -> {
+                        Text(
+                            text = "No description available for this video.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = palette.textMuted,
+                            modifier = Modifier.align(Alignment.Center),
+                        )
+                    }
+                    else -> {
+                        Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                            @Suppress("DEPRECATION")
+                            ClickableText(
+                                text = annotated,
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    color = palette.textPrimary.copy(alpha = 0.9f),
+                                    lineHeight = 21.sp,
+                                ),
+                                onClick = { offset ->
+                                    annotated.getStringAnnotations("TS", offset, offset).firstOrNull()?.let { ann ->
+                                        val ms = ann.item.toLongOrNull() ?: return@let
+                                        dismissSmoothly { onSeek(ms) }
+                                        return@ClickableText
+                                    }
+                                    annotated.getStringAnnotations("URL", offset, offset).firstOrNull()?.let { ann ->
+                                        runCatching {
+                                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(ann.item)))
+                                        }
+                                    }
+                                },
+                            )
+                            Spacer(Modifier.height(12.dp))
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
+        }
+    }
+}
+
+@Composable
+private fun YouTubeEdgeProgressBar(
+    displayedPositionMs: Long,
+    durationMs: Long,
+    bufferedPositionMs: Long,
+    controlsVisible: Boolean,
+    interactive: Boolean,
+    accentColor: Color,
+    onScrubChange: (Long) -> Unit,
+    onScrubFinished: (Long) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var isDragging by remember { mutableStateOf(false) }
+    var dragFrac by remember { mutableFloatStateOf(0f) }
+    val latestDuration = rememberUpdatedState(durationMs)
+    val latestOnChange = rememberUpdatedState(onScrubChange)
+    val latestOnFinish = rememberUpdatedState(onScrubFinished)
+
+    val expanded = controlsVisible || isDragging
+    val trackHeight by animateDpAsState(
+        targetValue = when {
+            isDragging -> 4.dp
+            controlsVisible -> 3.dp
+            else -> 2.dp
+        },
+        animationSpec = tween(160),
+        label = "yt_bar_h",
+    )
+    val thumbSize by animateDpAsState(
+        targetValue = when {
+            isDragging -> 15.dp
+            controlsVisible -> 11.dp
+            else -> 0.dp
+        },
+        animationSpec = tween(160),
+        label = "yt_thumb_s",
+    )
+
+    val progressFrac = when {
+        isDragging -> dragFrac.coerceIn(0f, 1f)
+        durationMs > 0L -> (displayedPositionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+        else -> 0f
+    }
+    val bufferedFrac = if (durationMs > 0L) {
+        (bufferedPositionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+    } else 0f
+
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(28.dp)
+            .pointerInput(interactive, durationMs) {
+                if (!interactive || durationMs <= 0L) return@pointerInput
+                detectTapGestures { offset ->
+                    val w = size.width.toFloat().coerceAtLeast(1f)
+                    val frac = (offset.x / w).coerceIn(0f, 1f)
+                    latestOnFinish.value((frac * latestDuration.value).roundToLong())
+                }
+            }
+            .pointerInput(interactive, durationMs) {
+                if (!interactive || durationMs <= 0L) return@pointerInput
+                detectHorizontalDragGestures(
+                    onDragStart = { offset ->
+                        val w = size.width.toFloat().coerceAtLeast(1f)
+                        isDragging = true
+                        dragFrac = (offset.x / w).coerceIn(0f, 1f)
+                        latestOnChange.value((dragFrac * latestDuration.value).roundToLong())
+                    },
+                    onHorizontalDrag = { change, _ ->
+                        change.consume()
+                        val w = size.width.toFloat().coerceAtLeast(1f)
+                        dragFrac = (change.position.x / w).coerceIn(0f, 1f)
+                        latestOnChange.value((dragFrac * latestDuration.value).roundToLong())
+                    },
+                    onDragEnd = {
+                        val target = (dragFrac * latestDuration.value).roundToLong()
+                        isDragging = false
+                        latestOnFinish.value(target)
+                    },
+                    onDragCancel = {
+                        val target = (dragFrac * latestDuration.value).roundToLong()
+                        isDragging = false
+                        latestOnFinish.value(target)
+                    },
+                )
+            },
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        val barWidth = maxWidth
+        // Unplayed track
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(trackHeight)
+                .background(Color.White.copy(alpha = if (expanded) 0.28f else 0.18f)),
+        )
+        // Buffered track
+        if (bufferedFrac > 0f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(bufferedFrac)
+                    .height(trackHeight)
+                    .background(Color.White.copy(alpha = 0.42f)),
+            )
+        }
+        // Played progress track
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(progressFrac)
+                .height(trackHeight)
+                .background(accentColor),
+        )
+        // Circular thumb centered vertically right on the track seam
+        if (thumbSize > 0.dp) {
+            val thumbOffset = (barWidth * progressFrac - thumbSize / 2f).coerceIn(0.dp, (barWidth - thumbSize).coerceAtLeast(0.dp))
+            Box(
+                modifier = Modifier
+                    .offset(x = thumbOffset)
+                    .size(thumbSize)
+                    .shadow(2.dp, CircleShape)
+                    .clip(CircleShape)
+                    .background(accentColor),
+            )
+        }
+        // Floating preview timestamp pill above finger while scrubbing
+        if (isDragging && durationMs > 0L) {
+            val pillW = 54.dp
+            val pillOffset = (barWidth * progressFrac - pillW / 2f).coerceIn(8.dp, (barWidth - pillW - 8.dp).coerceAtLeast(8.dp))
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .offset(x = pillOffset, y = (-26).dp)
+                    .width(pillW)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color(0xE6000000))
+                    .padding(vertical = 3.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = formatPlayerTime((progressFrac * durationMs).roundToLong()),
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp, fontWeight = FontWeight.SemiBold),
+                    color = Color.White,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlayerSquirclePill(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    active: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val palette = MaterialTheme.nuvioPalette
+    val bg = if (active) palette.overlaySelected else palette.surface
+    val borderColor = if (active) palette.borderSelected else palette.borderDefault
+    val fg = if (active) palette.textPrimary else palette.textSecondary
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(NuvioRadius.lg))
+            .background(bg)
+            .border(0.75.dp, borderColor, RoundedCornerShape(NuvioRadius.lg))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Icon(icon, null, tint = if (active) palette.accent else fg, modifier = Modifier.size(16.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = fg,
+                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
+    }
+}
+
+@Composable
+private fun QueueTrackRow(
+    item: VideoItem,
+    isPlaying: Boolean,
+    onClick: () -> Unit,
+) {
+    val palette = MaterialTheme.nuvioPalette
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(if (isPlaying) palette.overlayHover else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .width(120.dp)
+                .aspectRatio(16f / 9f)
+                .clip(RoundedCornerShape(NuvioRadius.md))
+                .background(palette.surfaceCard),
+        ) {
+            val qThumb = remember(item.id, item.thumbnail) {
+                if (item.id.length == 11) "https://i.ytimg.com/vi/${item.id}/hqdefault.jpg" else item.thumbnail
+            }
+            AsyncImage(
+                model = qThumb,
+                contentDescription = item.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(4.dp)
+                    .clip(RoundedCornerShape(NuvioRadius.xs))
+                    .background(Color.Black.copy(alpha = 0.78f))
+                    .padding(horizontal = 5.dp, vertical = 2.dp),
+            ) {
+                Text(formatDuration(item.durationSec), color = Color.White, fontSize = 10.sp)
+            }
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = item.title,
+                color = if (isPlaying) palette.accent else palette.textPrimary,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = if (isPlaying) FontWeight.SemiBold else FontWeight.Medium,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(3.dp))
+            Text(
+                text = if (isPlaying) "Now Playing · ${item.author}" else item.author,
+                color = palette.textMuted,
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SyncedLyricsPanel(
+    lyrics: LyricsResult?,
+    isLoading: Boolean,
+    positionMs: Long,
+    bottomPadding: androidx.compose.ui.unit.Dp,
+    onSeek: (Long) -> Unit,
+    onClose: () -> Unit,
+) {
+    val palette = MaterialTheme.nuvioPalette
+    val listState = rememberLazyListState()
+
+    val activeIdx = remember(lyrics, positionMs) {
+        val synced = lyrics?.synced ?: return@remember -1
+        var best = -1
+        for (i in synced.indices) {
+            if (synced[i].timeMs <= positionMs + 180L) best = i else break
+        }
+        best
+    }
+
+    LaunchedEffect(activeIdx) {
+        if (activeIdx >= 0 && lyrics?.isSynced == true) {
+            val smoothEase = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+            val layout = listState.layoutInfo
+            val visible = layout.visibleItemsInfo.firstOrNull { it.index == activeIdx }
+            if (visible != null && layout.viewportSize.height > 0) {
+                // Glide active line smoothly to ~28% from top of the lyrics panel
+                val anchor = (layout.viewportSize.height * 0.28f).toInt()
+                val delta = (visible.offset - anchor).toFloat()
+                if (abs(delta) > 4f) {
+                    runCatching {
+                        listState.animateScrollBy(
+                            value = delta,
+                            animationSpec = tween(durationMillis = 520, easing = smoothEase),
+                        )
+                    }
+                }
+            } else {
+                val target = (activeIdx - 2).coerceAtLeast(0)
+                runCatching { listState.animateScrollToItem(target) }
+            }
+        }
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        // Header row with title, LRCLIB credit, and circular Close button
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                Text(
+                    text = if (lyrics?.isSynced == true) "Synced lyrics" else "Lyrics",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = palette.textPrimary,
+                )
+                val credit = when {
+                    lyrics != null && lyrics.trackName.isNotBlank() ->
+                        listOf(lyrics.trackName, lyrics.artistName).filter { it.isNotBlank() }.joinToString(" · ") + " · LRCLIB"
+                    else -> "Powered by LRCLIB"
+                }
+                Text(
+                    text = credit,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.textMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(CircleShape)
+                    .background(palette.surfaceCard)
+                    .border(0.5.dp, palette.borderStrong, CircleShape)
+                    .clickable(onClick = onClose),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = VisionIcons.Close,
+                    contentDescription = "Close lyrics",
+                    tint = palette.textPrimary,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f),
+        ) {
+            when {
+                isLoading -> {
+                    CircularProgressIndicator(
+                        color = palette.accent,
+                        strokeWidth = 2.5.dp,
+                        modifier = Modifier.align(Alignment.Center).size(28.dp),
+                    )
+                }
+
+                lyrics == null || lyrics.isEmpty -> {
+                    Column(
+                        modifier = Modifier.align(Alignment.Center).padding(horizontal = 32.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = "No lyrics found",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = palette.textPrimary,
+                        )
+                        Text(
+                            text = "LRCLIB didn't have a match for this video.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = palette.textMuted,
+                        )
+                    }
+                }
+
+                lyrics.isSynced -> {
+                    val lineEase = remember { CubicBezierEasing(0.22f, 1f, 0.36f, 1f) }
+                    val density = LocalDensity.current
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        LazyColumn(
+                            state = listState,
+                            contentPadding = PaddingValues(
+                                start = 20.dp,
+                                end = 20.dp,
+                                top = 28.dp,
+                                bottom = bottomPadding + 140.dp,
+                            ),
+                            verticalArrangement = Arrangement.spacedBy(16.dp),
+                            modifier = Modifier.fillMaxSize(),
+                        ) {
+                            itemsIndexed(lyrics.synced, key = { idx, line -> "${idx}_${line.timeMs}" }) { idx, line ->
+                                val isCurrent = idx == activeIdx
+                                val isPast = activeIdx >= 0 && idx < activeIdx
+                                val scale by animateFloatAsState(
+                                    targetValue = if (isCurrent) 1.0f else 0.89f,
+                                    animationSpec = tween(durationMillis = 380, easing = lineEase),
+                                    label = "lyric_scale_$idx",
+                                )
+                                val alpha by animateFloatAsState(
+                                    targetValue = when {
+                                        isCurrent -> 1.0f
+                                        isPast -> 0.34f
+                                        else -> 0.54f
+                                    },
+                                    animationSpec = tween(durationMillis = 360, easing = lineEase),
+                                    label = "lyric_alpha_$idx",
+                                )
+                                val shiftX by animateFloatAsState(
+                                    targetValue = if (isCurrent) with(density) { 4.dp.toPx() } else 0f,
+                                    animationSpec = tween(durationMillis = 400, easing = lineEase),
+                                    label = "lyric_shift_$idx",
+                                )
+                                val lineColor by animateColorAsState(
+                                    targetValue = if (isCurrent) palette.textPrimary else palette.textMuted,
+                                    animationSpec = tween(durationMillis = 360, easing = lineEase),
+                                    label = "lyric_color_$idx",
+                                )
+                                Text(
+                                    text = line.text,
+                                    style = MaterialTheme.typography.titleLarge.copy(
+                                        fontSize = 22.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        lineHeight = 29.sp,
+                                    ),
+                                    color = lineColor,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .graphicsLayer {
+                                            scaleX = scale
+                                            scaleY = scale
+                                            transformOrigin = TransformOrigin(0f, 0.5f)
+                                            translationX = shiftX
+                                            this.alpha = alpha
+                                        }
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable { onSeek(line.timeMs) }
+                                        .padding(vertical = 2.dp),
+                                )
+                            }
+                        }
+
+                        // Soft top & bottom gradient edge fades so lyrics melt in/out smoothly
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(32.dp)
+                                .align(Alignment.TopCenter)
+                                .background(
+                                    Brush.verticalGradient(
+                                        colors = listOf(palette.background, Color.Transparent),
+                                    ),
+                                ),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(72.dp)
+                                .align(Alignment.BottomCenter)
+                                .background(
+                                    Brush.verticalGradient(
+                                        colors = listOf(Color.Transparent, palette.background),
+                                    ),
+                                ),
+                        )
+                    }
+                }
+
+                else -> {
+                    LazyColumn(
+                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxSize().padding(bottom = bottomPadding),
+                    ) {
+                        itemsIndexed(lyrics.plain, key = { idx, _ -> "plain_$idx" }) { _, line ->
+                            Text(
+                                text = line,
+                                style = MaterialTheme.typography.bodyLarge.copy(
+                                    fontSize = 17.sp,
+                                    lineHeight = 25.sp,
+                                ),
+                                color = palette.textPrimary.copy(alpha = 0.9f),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
