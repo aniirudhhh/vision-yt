@@ -44,6 +44,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
@@ -78,6 +79,8 @@ import com.nuvioyt.app.ui.components.VisionIcons
 import com.nuvioyt.app.ui.components.VisionWordmark
 import com.nuvioyt.app.ui.nuvio.theme.NuvioRadius
 import com.nuvioyt.app.ui.nuvio.theme.NuvioSurfaceEdge
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 import com.nuvioyt.app.ui.nuvio.theme.nuvioPalette
 
 /**
@@ -146,6 +149,11 @@ fun HomeScreen(
     }
 
     val activeChip = homeChips.firstOrNull { it.id == selectedChipId }
+    var extraFeedVideos by remember(feeds) { mutableStateOf<List<VideoItem>>(emptyList()) }
+    var extraChipVideos by remember(activeChip?.id, feeds) { mutableStateOf<List<VideoItem>>(emptyList()) }
+    var isLoadingMore by remember(activeChip?.id, feeds) { mutableStateOf(false) }
+    var pageIndex by remember(activeChip?.id, feeds) { mutableIntStateOf(0) }
+
     LaunchedEffect(activeChip?.id) {
         val chip = activeChip
         if (chip == null || chip.isAll) {
@@ -164,12 +172,54 @@ fun HomeScreen(
     val baseFeedVideos = remember(videos, heroVideo?.id) {
         if (heroVideo == null) emptyList() else videos.filterNot { it.id == heroVideo.id }
     }
-    val feedVideos = remember(activeChip?.id, chipVideos, baseFeedVideos, heroVideo?.id) {
+    val feedVideos = remember(activeChip?.id, chipVideos, baseFeedVideos, extraFeedVideos, extraChipVideos, heroVideo?.id) {
         if (activeChip == null || activeChip.isAll) {
-            baseFeedVideos
+            (baseFeedVideos + extraFeedVideos).distinctBy { it.id }
         } else {
-            chipVideos.orEmpty().filterNot { it.id == heroVideo?.id }
+            (chipVideos.orEmpty() + extraChipVideos)
+                .filterNot { it.id == heroVideo?.id }
+                .distinctBy { it.id }
         }
+    }
+
+    // YouTube-style infinite scroll: automatically load the next continuation page near the bottom
+    LaunchedEffect(listState, activeChip?.id, feeds) {
+        snapshotFlow {
+            val info = listState.layoutInfo
+            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: -1
+            val total = info.totalItemsCount
+            total > 4 && lastVisible >= total - 6
+        }
+            .distinctUntilChanged()
+            .filter { it }
+            .collect {
+                if (isLoadingMore || isLoading || isLoadingChip) return@collect
+                isLoadingMore = true
+                val existingIds = buildSet {
+                    heroVideo?.id?.let(::add)
+                    feedVideos.forEach { add(it.id) }
+                }
+                val currentChip = activeChip
+                val nextPage = pageIndex
+                pageIndex++
+                val more = if (currentChip != null && !currentChip.isAll) {
+                    val chipMore = InnerTubeFeedClient.loadMoreHomeChipFeed(currentChip, existingIds)
+                    if (chipMore.isNotEmpty()) chipMore
+                    else TasteStore.loadMoreHomeVideos(existingIds, nextPage)
+                } else {
+                    TasteStore.loadMoreHomeVideos(existingIds, nextPage)
+                }
+                if (more.isNotEmpty()) {
+                    if (currentChip != null && !currentChip.isAll) {
+                        if (activeChip?.id == currentChip.id) {
+                            extraChipVideos = (extraChipVideos + more).distinctBy { it.id }
+                        }
+                    } else {
+                        extraFeedVideos = (extraFeedVideos + more).distinctBy { it.id }
+                    }
+                }
+                isLoadingMore = false
+            }
     }
 
     // Collapsing floating top header once scrolled past the hero (like YouTube)
@@ -392,6 +442,22 @@ fun HomeScreen(
                                     fadeOutSpec = tween(140),
                                 ),
                             )
+                        }
+                        if (isLoadingMore) {
+                            item(key = "home_load_more") {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 22.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    CircularProgressIndicator(
+                                        color = palette.accent,
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(22.dp),
+                                    )
+                                }
+                            }
                         }
                     }
                 }

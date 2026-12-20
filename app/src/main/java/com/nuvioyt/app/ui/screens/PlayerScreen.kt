@@ -82,7 +82,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -97,6 +99,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -237,11 +240,33 @@ fun PlayerScreen(
         )
     }
 
-    val expand = expandAnim.value.coerceIn(0f, 1f)
-    val isMiniState = expand < 0.05f && host.isMinimized
+    // Zero-recomposition morph state: read floats ONLY inside graphicsLayer {}!
+    val isMiniState by remember {
+        derivedStateOf { expandAnim.value < 0.05f && host.isMinimized }
+    }
+    val showBgLayer by remember {
+        derivedStateOf { expandAnim.value > 0.01f }
+    }
+    val showDetailsLayer by remember {
+        derivedStateOf { expandAnim.value > 0.36f }
+    }
+    val showFullControlsLayer by remember {
+        derivedStateOf { expandAnim.value > 0.66f && !host.isMinimized }
+    }
+    val showMiniControlsLayer by remember {
+        derivedStateOf { expandAnim.value < 0.34f }
+    }
+    val showAmbientLayer by remember {
+        derivedStateOf { expandAnim.value > 0.72f }
+    }
+    val showMiniBorder by remember {
+        derivedStateOf { expandAnim.value < 0.85f }
+    }
 
-    LaunchedEffect(expand) {
-        onExpandFractionChanged(expand)
+    LaunchedEffect(Unit) {
+        snapshotFlow { expandAnim.value.coerceIn(0f, 1f) }.collect { frac ->
+            onExpandFractionChanged(frac)
+        }
     }
 
     // Modal sheets & lyrics panel
@@ -358,8 +383,6 @@ fun PlayerScreen(
         }
     }
     val anySheetOpen = showQualitySheet || showSpeedSheet || showQueueSheet
-
-    val displayedPositionMs = scrubPosMs ?: host.positionMs
 
     fun bumpInteraction() {
         interactionTick++
@@ -665,7 +688,7 @@ fun PlayerScreen(
             val safeMod = Modifier.windowInsetsPadding(WindowInsets.displayCutout)
             if (isLocked) {
                 NuvioLockedPlayerOverlay(
-                    displayedPositionMs = displayedPositionMs,
+                    displayedPositionMs = scrubPosMs ?: host.positionMs,
                     durationMs = host.durationMs,
                     bufferedPositionMs = host.bufferedMs,
                     showRemainingTime = showRemainingTime,
@@ -686,7 +709,7 @@ fun PlayerScreen(
                     isLive = host.bundle?.isLive == true,
                     isPlaying = host.isPlaying,
                     isBuffering = host.isBuffering || host.isLoadingStream,
-                    displayedPositionMs = displayedPositionMs,
+                    displayedPositionMs = scrubPosMs ?: host.positionMs,
                     durationMs = host.durationMs,
                     bufferedPositionMs = host.bufferedMs,
                     playbackSpeed = host.playbackSpeed,
@@ -735,8 +758,8 @@ fun PlayerScreen(
 
             val fullVideoW = screenW
             val fullVideoH = screenW * 9f / 16f
-            val fullX = 0.dp
-            val fullY = statusTop
+            val fullYPx = with(density) { statusTop.toPx() }
+            val fullVideoHPx = with(density) { fullVideoH.toPx() }
 
             val miniBottomOffset = if (showNavbarBehindMini) MiniMarginBottomAboveNav else 16.dp
             val miniBaseX = if (miniDockRight.value) {
@@ -745,28 +768,24 @@ fun PlayerScreen(
                 MiniMarginEnd
             }
             val miniBaseY = screenH - navBottom - miniBottomOffset - MiniHeight
+            val miniBaseXPx = with(density) { miniBaseX.toPx() }
+            val miniBaseYPx = with(density) { miniBaseY.toPx() }
+            val miniScale = (MiniWidth.value / fullVideoW.value).coerceIn(0.2f, 1f)
+            val miniRoundedShape = remember(miniScale) {
+                RoundedCornerShape(MiniCornerRadius / miniScale)
+            }
+            val miniNativeShape = remember { RoundedCornerShape(MiniCornerRadius) }
+            val collapseDistancePx = with(density) { (miniBaseY - statusTop).toPx().coerceAtLeast(220f) }
 
-            val videoW = lerp(MiniWidth, fullVideoW, expand)
-            val videoH = lerp(MiniHeight, fullVideoH, expand)
-            val videoX = lerp(miniBaseX, fullX, expand) + with(density) { (miniExtraX.value * (1f - expand)).toDp() }
-            val videoY = lerp(miniBaseY, fullY, expand) + with(density) { (miniExtraY.value * (1f - expand)).toDp() }
-            val videoCorner = lerp(MiniCornerRadius, 0.dp, expand)
-            val collapseDistancePx = with(density) { (miniBaseY - fullY).toPx().coerceAtLeast(220f) }
-
-            val bgAlpha = expand.coerceIn(0f, 1f)
-            val detailsAlpha = ((expand - 0.35f) / 0.65f).coerceIn(0f, 1f)
-            val fullControlsAlpha = ((expand - 0.65f) / 0.35f).coerceIn(0f, 1f)
-            val miniControlsAlpha = ((0.35f - expand) / 0.35f).coerceIn(0f, 1f)
-
-            // Smooth backdrop + Ambient Mode glow (skip expensive 56dp blur during mid-morph for 120fps)
-            if (bgAlpha > 0.01f) {
+            // Smooth backdrop + Ambient Mode glow (draw-phase alpha — zero recomposition during morph!)
+            if (showBgLayer) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(palette.background.copy(alpha = bgAlpha)),
+                        .graphicsLayer { alpha = expandAnim.value.coerceIn(0f, 1f) }
+                        .background(palette.background),
                 ) {
-                    val ambientAlpha = ((expand - 0.72f) / 0.28f).coerceIn(0f, 1f) * 0.46f
-                    if (appSettings.ambientMode && ambientAlpha > 0.01f) {
+                    if (appSettings.ambientMode && showAmbientLayer) {
                         val ambientUrl = remember(currentItem.id, currentItem.thumbnail) {
                             if (currentItem.id.length == 11) {
                                 "https://i.ytimg.com/vi/${currentItem.id}/hqdefault.jpg"
@@ -777,8 +796,10 @@ fun PlayerScreen(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(fullY + fullVideoH + 220.dp)
-                                .graphicsLayer { alpha = ambientAlpha },
+                                .height(statusTop + fullVideoH + 220.dp)
+                                .graphicsLayer {
+                                    alpha = ((expandAnim.value - 0.72f) / 0.28f).coerceIn(0f, 1f) * 0.46f
+                                },
                         ) {
                             AsyncImage(
                                 model = ambientUrl,
@@ -814,10 +835,9 @@ fun PlayerScreen(
                 }
             }
 
-            // Portrait bottom area: switches smoothly between Details/Up Next and in-place Synced Lyrics
-            if (detailsAlpha > 0.01f) {
-                val detailsOffsetY = videoY + videoH
-                val detailsHeight = (screenH - fullY - fullVideoH).coerceAtLeast(100.dp)
+            // Portrait bottom area: pure draw-phase translationY + alpha (ZERO relayout during morph!)
+            if (showDetailsLayer) {
+                val detailsHeight = (screenH - statusTop - fullVideoH).coerceAtLeast(100.dp)
                 AnimatedContent(
                     targetState = showLyricsPanel,
                     transitionSpec = { fadeIn() togetherWith fadeOut() },
@@ -826,8 +846,11 @@ fun PlayerScreen(
                         .fillMaxWidth()
                         .height(detailsHeight)
                         .graphicsLayer {
-                            translationY = with(density) { detailsOffsetY.toPx() }
-                            alpha = detailsAlpha
+                            val e = expandAnim.value.coerceIn(0f, 1f)
+                            val curScale = floatLerp(miniScale, 1f, e)
+                            val curY = floatLerp(miniBaseYPx, fullYPx, e) + miniExtraY.value * (1f - e)
+                            translationY = curY + fullVideoHPx * curScale
+                            alpha = ((e - 0.35f) / 0.65f).coerceIn(0f, 1f)
                         },
                 ) { showingLyrics ->
                     if (showingLyrics) {
@@ -1203,38 +1226,25 @@ fun PlayerScreen(
                 }
             }
 
-            // THE SINGLE LIVE MORPHING VIDEO BOX (full 16:9 <-> YouTube floating rounded mini-player!)
-            val miniShape = if (expand >= 0.99f) {
-                androidx.compose.ui.graphics.RectangleShape
-            } else {
-                remember((videoCorner.value * 2f).roundToInt()) {
-                    RoundedCornerShape(videoCorner)
-                }
-            }
+            // THE SINGLE LIVE CONSTANT-SIZE GPU-SCALED VIDEO BOX
+            // Pure GPU matrix transform (scaleX/scaleY + translationX/translationY) — ZERO TextureView resize!
             Box(
                 modifier = Modifier
+                    .width(fullVideoW)
+                    .height(fullVideoH)
                     .graphicsLayer {
-                        translationX = with(density) { videoX.toPx() }
-                        translationY = with(density) { videoY.toPx() }
+                        val e = expandAnim.value.coerceIn(0f, 1f)
+                        val curScale = floatLerp(miniScale, 1f, e)
+                        transformOrigin = TransformOrigin(0f, 0f)
+                        scaleX = curScale
+                        scaleY = curScale
+                        translationX = floatLerp(miniBaseXPx, 0f, e) + miniExtraX.value * (1f - e)
+                        translationY = floatLerp(miniBaseYPx, fullYPx, e) + miniExtraY.value * (1f - e)
+                        shape = if (e >= 0.99f) RectangleShape else miniRoundedShape
+                        clip = e < 0.99f
+                        shadowElevation = if (e < 0.96f) lerp(14.dp, 0.dp, e).toPx() else 0f
                     }
-                    .width(videoW)
-                    .height(videoH)
-                    .then(
-                        if (expand < 0.95f) {
-                            Modifier.shadow(
-                                elevation = lerp(14.dp, 0.dp, expand),
-                                shape = miniShape,
-                                clip = false,
-                            )
-                        } else Modifier,
-                    )
-                    .clip(miniShape)
                     .background(Color.Black)
-                    .then(
-                        if (expand < 0.85f) {
-                            Modifier.border(1.dp, NuvioSurfaceEdge, miniShape)
-                        } else Modifier,
-                    )
                     .pointerInput(isLocked, host.isMinimized) {
                         if (host.isMinimized) {
                             // Mini-player mode: tap to expand, drag freely across corners (or swipe down to close!)
@@ -1435,7 +1445,7 @@ fun PlayerScreen(
                                 .fillMaxSize()
                                 .background(Color.Black.copy(alpha = 0.32f)),
                         )
-                        if (!controlsVisible || isLocked || fullControlsAlpha <= 0.5f) {
+                        if (!controlsVisible || isLocked || !showFullControlsLayer) {
                             CircularProgressIndicator(
                                 color = palette.accent,
                                 strokeWidth = 2.5.dp,
@@ -1446,12 +1456,16 @@ fun PlayerScreen(
                 }
 
                 // Expanded portrait controls & gestures
-                if (fullControlsAlpha > 0.01f && !latestIsMinimized.value) {
-                    Box(Modifier.fillMaxSize().graphicsLayer { alpha = fullControlsAlpha }) {
+                if (showFullControlsLayer) {
+                    Box(
+                        Modifier.fillMaxSize().graphicsLayer {
+                            alpha = ((expandAnim.value - 0.65f) / 0.35f).coerceIn(0f, 1f)
+                        },
+                    ) {
                         NuvioPlayerGestureOverlay(feedback = gestureFeedback, horizontalPadding = 10.dp)
                         if (isLocked) {
                             NuvioLockedPlayerOverlay(
-                                displayedPositionMs = displayedPositionMs,
+                                displayedPositionMs = scrubPosMs ?: host.positionMs,
                                 durationMs = host.durationMs,
                                 bufferedPositionMs = host.bufferedMs,
                                 showRemainingTime = showRemainingTime,
@@ -1471,7 +1485,7 @@ fun PlayerScreen(
                                 isLive = host.bundle?.isLive == true,
                                 isPlaying = host.isPlaying,
                                 isBuffering = host.isBuffering || host.isLoadingStream,
-                                displayedPositionMs = displayedPositionMs,
+                                displayedPositionMs = scrubPosMs ?: host.positionMs,
                                 durationMs = host.durationMs,
                                 bufferedPositionMs = host.bufferedMs,
                                 playbackSpeed = host.playbackSpeed,
@@ -1543,89 +1557,99 @@ fun PlayerScreen(
                         }
                     }
                 }
+            }
 
-                // NEW YouTube-style floating mini-player translucent overlay controls!
-                if (miniControlsAlpha > 0.01f) {
+            // Crisp 1:1 native-DPI floating mini-player controls & border overlay (never distorted by GPU scale!)
+            if (showMiniControlsLayer) {
+                Box(
+                    modifier = Modifier
+                        .width(MiniWidth)
+                        .height(MiniHeight)
+                        .graphicsLayer {
+                            val e = expandAnim.value.coerceIn(0f, 1f)
+                            translationX = floatLerp(miniBaseXPx, 0f, e) + miniExtraX.value * (1f - e)
+                            translationY = floatLerp(miniBaseYPx, fullYPx, e) + miniExtraY.value * (1f - e)
+                            alpha = ((0.35f - e) / 0.35f).coerceIn(0f, 1f)
+                        }
+                        .clip(miniNativeShape)
+                        .then(if (showMiniBorder) Modifier.border(1.dp, NuvioSurfaceEdge, miniNativeShape) else Modifier)
+                        .background(Color.Black.copy(alpha = 0.22f)),
+                ) {
+                    // Centered circular Play/Pause
                     Box(
                         modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer { alpha = miniControlsAlpha }
-                            .background(Color.Black.copy(alpha = 0.22f)),
+                            .align(Alignment.Center)
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.56f))
+                            .clickable { host.togglePlayback() },
+                        contentAlignment = Alignment.Center,
                     ) {
-                        // Centered circular Play/Pause
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.Center)
-                                .size(38.dp)
-                                .clip(CircleShape)
-                                .background(Color.Black.copy(alpha = 0.56f))
-                                .clickable { host.togglePlayback() },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            if (host.isBuffering || host.isLoadingStream) {
-                                CircularProgressIndicator(
-                                    color = Color.White,
-                                    strokeWidth = 2.dp,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = if (host.isPlaying) VisionIcons.Pause else VisionIcons.Play,
-                                    contentDescription = if (host.isPlaying) "Pause" else "Play",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(22.dp),
-                                )
-                            }
-                        }
-
-                        // Top-right close X button
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .padding(6.dp)
-                                .size(26.dp)
-                                .clip(CircleShape)
-                                .background(Color.Black.copy(alpha = 0.6f))
-                                .clickable { host.close() },
-                            contentAlignment = Alignment.Center,
-                        ) {
+                        if (host.isBuffering || host.isLoadingStream) {
+                            CircularProgressIndicator(
+                                color = Color.White,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        } else {
                             Icon(
-                                imageVector = VisionIcons.Close,
-                                contentDescription = "Close mini-player",
+                                imageVector = if (host.isPlaying) VisionIcons.Pause else VisionIcons.Play,
+                                contentDescription = if (host.isPlaying) "Pause" else "Play",
                                 tint = Color.White,
-                                modifier = Modifier.size(16.dp),
+                                modifier = Modifier.size(22.dp),
                             )
                         }
+                    }
 
-                        // Slim bottom progress line
-                        val frac = if (host.durationMs > 0L) {
-                            (host.positionMs.toFloat() / host.durationMs.toFloat()).coerceIn(0f, 1f)
-                        } else 0f
+                    // Top-right close X button
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(6.dp)
+                            .size(26.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.6f))
+                            .clickable { host.close() },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = VisionIcons.Close,
+                            contentDescription = "Close mini-player",
+                            tint = Color.White,
+                            modifier = Modifier.size(16.dp),
+                        )
+                    }
+
+                    // Slim bottom progress line
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .height(2.5.dp)
+                            .background(Color.White.copy(alpha = 0.25f)),
+                    ) {
                         Box(
                             modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .fillMaxWidth()
-                                .height(2.5.dp)
-                                .background(Color.White.copy(alpha = 0.25f)),
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth(frac)
-                                    .fillMaxHeight()
-                                    .background(palette.accent),
-                            )
-                        }
+                                .fillMaxSize()
+                                .graphicsLayer {
+                                    transformOrigin = TransformOrigin(0f, 0.5f)
+                                    scaleX = if (host.durationMs > 0L) {
+                                        (host.positionMs.toFloat() / host.durationMs.toFloat()).coerceIn(0f, 1f)
+                                    } else 0f
+                                }
+                                .background(palette.accent),
+                        )
                     }
                 }
             }
 
             // Always-visible, interactive YouTube-style bottom-edge progress bar in portrait mode
-            // Positioned right across the video/details seam so the circular thumb is never clipped!
-            if (fullControlsAlpha > 0.2f && !host.isMinimized && host.bundle?.isLive != true) {
+            // Positioned via draw-phase translationY so morphing never triggers layout!
+            if (showFullControlsLayer && host.bundle?.isLive != true) {
                 YouTubeEdgeProgressBar(
-                    displayedPositionMs = displayedPositionMs,
+                    positionProvider = { scrubPosMs ?: host.positionMs },
                     durationMs = host.durationMs,
-                    bufferedPositionMs = host.bufferedMs,
+                    bufferedProvider = { host.bufferedMs },
                     controlsVisible = controlsVisible,
                     interactive = !isLocked,
                     accentColor = palette.accent,
@@ -1640,13 +1664,13 @@ fun PlayerScreen(
                     },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .offset {
-                            IntOffset(
-                                x = 0,
-                                y = with(density) { (videoY + videoH - 14.dp).roundToPx() },
-                            )
-                        }
-                        .graphicsLayer { alpha = fullControlsAlpha },
+                        .graphicsLayer {
+                            val e = expandAnim.value.coerceIn(0f, 1f)
+                            val curScale = floatLerp(miniScale, 1f, e)
+                            val curY = floatLerp(miniBaseYPx, fullYPx, e) + miniExtraY.value * (1f - e)
+                            translationY = curY + fullVideoHPx * curScale - with(density) { 14.dp.toPx() }
+                            alpha = ((e - 0.65f) / 0.35f).coerceIn(0f, 1f)
+                        },
                 )
             }
         }
@@ -1973,9 +1997,9 @@ private fun VideoDescriptionSheet(
 
 @Composable
 private fun YouTubeEdgeProgressBar(
-    displayedPositionMs: Long,
+    positionProvider: () -> Long,
     durationMs: Long,
-    bufferedPositionMs: Long,
+    bufferedProvider: () -> Long,
     controlsVisible: Boolean,
     interactive: Boolean,
     accentColor: Color,
@@ -1983,6 +2007,8 @@ private fun YouTubeEdgeProgressBar(
     onScrubFinished: (Long) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val displayedPositionMs = positionProvider()
+    val bufferedPositionMs = bufferedProvider()
     var isDragging by remember { mutableStateOf(false) }
     var dragFrac by remember { mutableFloatStateOf(0f) }
     val latestDuration = rememberUpdatedState(durationMs)

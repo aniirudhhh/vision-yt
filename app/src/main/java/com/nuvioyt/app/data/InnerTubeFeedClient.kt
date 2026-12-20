@@ -65,6 +65,7 @@ object InnerTubeFeedClient {
     val homeChips: StateFlow<List<HomeChip>> = _homeChips.asStateFlow()
 
     private val homeChipCache = HashMap<String, Pair<Long, List<VideoItem>>>()
+    private val chipContinuationTokens = HashMap<String, String>()
     private const val CHIP_CACHE_TTL_MS = 3L * 60L * 1000L
 
     fun setLastHeroId(id: String?) { lastHeroId = id }
@@ -72,7 +73,121 @@ object InnerTubeFeedClient {
     fun clearHomeChips() {
         _homeChips.value = emptyList()
         homeChipCache.clear()
+        chipContinuationTokens.clear()
     }
+
+    private fun executeContinuationBrowse(
+        token: String,
+        cookies: String,
+        authHeader: String,
+        cfg: WebClientConfig,
+    ): JsonObject? {
+        val endpoint = if (cfg.apiKey.isNotBlank()) "$BROWSE_ENDPOINT?key=${cfg.apiKey}" else BROWSE_ENDPOINT
+        val bodyJson = buildJsonObject {
+            put("continuation", token)
+            put("context", buildJsonObject {
+                put("client", buildJsonObject {
+                    put("clientName", "WEB")
+                    put("clientVersion", cfg.clientVersion)
+                    put("hl", "en")
+                    put("gl", "IN")
+                })
+            })
+        }.toString()
+        val req = Request.Builder()
+            .url(endpoint)
+            .post(bodyJson.toRequestBody(JSON_MEDIA))
+            .header("User-Agent", YT_USER_AGENT)
+            .header("Cookie", cookies)
+            .header("Authorization", authHeader)
+            .header("Origin", ORIGIN)
+            .header("Referer", "$ORIGIN/")
+            .header("X-Origin", ORIGIN)
+            .header("X-Youtube-Client-Name", "1")
+            .header("X-Youtube-Client-Version", cfg.clientVersion)
+            .header("Accept", "application/json")
+            .build()
+        return YouTubeEngine.httpClient.newCall(req).execute().use { resp ->
+            if (!resp.isSuccessful) {
+                Log.w(TAG, "Continuation browse HTTP ${resp.code}")
+                return@use null
+            }
+            json.parseToJsonElement(resp.body.string()) as? JsonObject
+        }
+    }
+
+    /** Loads the next infinite-scroll page of YouTube Home (`FEwhat_to_watch`). */
+    suspend fun loadMoreHomeFeed(existingIds: Set<String>): List<VideoItem> = withContext(Dispatchers.IO) {
+        if (!YouTubeCookieStore.isConnected.value) return@withContext emptyList()
+        val startToken = lastContinuationToken?.takeIf { it.isNotBlank() } ?: return@withContext emptyList()
+        val cookies = YouTubeCookieStore.cookieHeader()
+        val authHeader = YouTubeCookieStore.buildSapisidAuthHeader(ORIGIN) ?: return@withContext emptyList()
+        val cfg = fetchWebClientConfig(cookies)
+
+        runCatching {
+            val collected = LinkedHashMap<String, VideoItem>()
+            var token: String? = startToken
+            var pages = 0
+            while (collected.size < 14 && pages < 2 && !token.isNullOrBlank()) {
+                val root = executeContinuationBrowse(token, cookies, authHeader, cfg) ?: break
+                val batch = LinkedHashMap<String, VideoItem>()
+                collectVideos(root, batch)
+                batch.values.filter { !it.isLive && it.id !in existingIds }.forEach {
+                    collected.putIfAbsent(it.id, it)
+                }
+                token = findContinuationToken(root)
+                pages++
+            }
+            lastContinuationToken = token
+            val out = collected.values.toList()
+            if (out.isNotEmpty()) {
+                seenHomeIds = (seenHomeIds + out.map { it.id }).toList().takeLast(300).toSet()
+            }
+            Log.d(TAG, "Loaded ${out.size} more Home videos (pages=$pages, hasNext=${!token.isNullOrBlank()})")
+            out
+        }.getOrElse { err ->
+            Log.w(TAG, "loadMoreHomeFeed failed: ${err.message}")
+            emptyList()
+        }
+    }
+
+    /** Loads the next infinite-scroll page for an active Home filter pill. */
+    suspend fun loadMoreHomeChipFeed(chip: HomeChip, existingIds: Set<String>): List<VideoItem> =
+        withContext(Dispatchers.IO) {
+            if (!YouTubeCookieStore.isConnected.value) return@withContext emptyList()
+            val startToken = chipContinuationTokens[chip.id]?.takeIf { it.isNotBlank() }
+                ?: return@withContext emptyList()
+            val cookies = YouTubeCookieStore.cookieHeader()
+            val authHeader = YouTubeCookieStore.buildSapisidAuthHeader(ORIGIN) ?: return@withContext emptyList()
+            val cfg = fetchWebClientConfig(cookies)
+
+            runCatching {
+                val collected = LinkedHashMap<String, VideoItem>()
+                var token: String? = startToken
+                var pages = 0
+                while (collected.size < 12 && pages < 2 && !token.isNullOrBlank()) {
+                    val root = executeContinuationBrowse(token, cookies, authHeader, cfg) ?: break
+                    val batch = LinkedHashMap<String, VideoItem>()
+                    collectVideos(root, batch)
+                    batch.values.filter { !it.isLive && it.id !in existingIds }.forEach {
+                        collected.putIfAbsent(it.id, it)
+                    }
+                    token = findContinuationToken(root)
+                    pages++
+                }
+                if (!token.isNullOrBlank()) {
+                    chipContinuationTokens[chip.id] = token
+                } else {
+                    chipContinuationTokens.remove(chip.id)
+                }
+                val out = collected.values.toList()
+                Log.d(TAG, "Loaded ${out.size} more for Home chip '${chip.label}' (hasNext=${!token.isNullOrBlank()})")
+                out
+            }.getOrElse { err ->
+                Log.w(TAG, "loadMoreHomeChipFeed '${chip.label}' failed: ${err.message}")
+                emptyList()
+            }
+        }
 
     /** Fetches videos for a real YouTube Home `feedFilterChipBarRenderer` chip continuation token. */
     suspend fun fetchHomeChipFeed(chip: HomeChip): List<VideoItem> = withContext(Dispatchers.IO) {
@@ -126,12 +241,20 @@ object InnerTubeFeedClient {
             val collected = LinkedHashMap<String, VideoItem>()
             val first = runChip(token) ?: return@withContext emptyList()
             collectVideos(first, collected)
-            val next = findContinuationToken(first)
+            var next = findContinuationToken(first)
             if (collected.size < 25 && !next.isNullOrBlank()) {
-                runChip(next)?.let { collectVideos(it, collected) }
+                runChip(next)?.let { page2 ->
+                    collectVideos(page2, collected)
+                    next = findContinuationToken(page2)
+                }
+            }
+            if (!next.isNullOrBlank()) {
+                chipContinuationTokens[chip.id] = next
+            } else {
+                chipContinuationTokens.remove(chip.id)
             }
             val list = collected.values.filter { !it.isLive }.toList()
-            Log.d(TAG, "Home chip '${chip.label}' fetched ${list.size} videos")
+            Log.d(TAG, "Home chip '${chip.label}' fetched ${list.size} videos (hasNext=${!next.isNullOrBlank()})")
             if (list.isNotEmpty()) {
                 homeChipCache[chip.id] = System.currentTimeMillis() to list
             }

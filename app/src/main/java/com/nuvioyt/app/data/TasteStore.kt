@@ -238,6 +238,42 @@ object TasteStore {
         val fromYouTubeAccount: Boolean = false,
     )
 
+    private val INFINITE_FALLBACK_QUERIES = listOf(
+        "hindi romantic hits official video",
+        "bhojpuri hit song 2025 official",
+        "90s bollywood superhit songs",
+        "alka yagnik udit narayan hit songs",
+        "arijit singh new songs official",
+        "kumar sanu romantic songs 90s",
+        "pawan singh new song official",
+        "khesari lal yadav hit song",
+        "sonu nigam evergreen hits",
+        "raushan rohi new song",
+        "indian pop music official video",
+        "bollywood dance songs official",
+    )
+
+    /** Fetches the next infinite-scroll page for Home (YouTube continuation first, then discovery). */
+    suspend fun loadMoreHomeVideos(existingIds: Set<String>, pageIndex: Int): List<VideoItem> =
+        withContext(Dispatchers.IO) {
+            val useAccountFeed = YouTubeCookieStore.isConnected.value && AppSettingsStore.current.useCookieFeed
+            if (useAccountFeed) {
+                val ytMore = InnerTubeFeedClient.loadMoreHomeFeed(existingIds)
+                if (ytMore.isNotEmpty()) return@withContext ytMore
+            }
+            // Fallback discovery seed (also covers logged-out users so Home never ends)
+            val topArtist = profile.artistScores.entries.maxByOrNull { it.value }?.key
+            val seedQuery = if (pageIndex % 4 == 0 && !topArtist.isNullOrBlank()) {
+                "$topArtist hit songs"
+            } else {
+                INFINITE_FALLBACK_QUERIES[pageIndex % INFINITE_FALLBACK_QUERIES.size]
+            }
+            val found = clean(YouTubeEngine.searchVideos(seedQuery))
+                .filterNot { it.id in existingIds }
+                .distinctBy { it.id }
+            found
+        }
+
     suspend fun loadFeeds(isRefresh: Boolean = false): FeedData = withContext(Dispatchers.IO) {
         val useAccountFeed = YouTubeCookieStore.isConnected.value && AppSettingsStore.current.useCookieFeed
         val topArtist = profile.artistScores.entries.maxByOrNull { it.value }?.key
