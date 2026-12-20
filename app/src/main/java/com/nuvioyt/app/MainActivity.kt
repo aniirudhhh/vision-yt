@@ -1,12 +1,18 @@
 package com.nuvioyt.app
 
+import android.Manifest
 import android.app.PictureInPictureParams
+import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.os.Build
 import android.os.Bundle
 import android.util.Rational
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
@@ -171,6 +177,28 @@ private fun NuvioYTAppRoot(isInPip: Boolean) {
     }
 
     LaunchedEffect(Unit) { loadFeeds() }
+
+    // Request Android 13+ notification permission once so Control Panel, Lock Screen,
+    // and Samsung One UI Now Bar playback controls work out of the box.
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+        onResult = { granted ->
+            if (granted && PlayerBridge.isVideoActive) {
+                PlayerBridge.activeService?.refreshNotification(forceForeground = true)
+            }
+        },
+    )
+    LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                runCatching { notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }
+            }
+        }
+    }
 
     val isPlayerExpanded = playerHost.hasActiveVideo && (!playerHost.isMinimized || isInPip)
     val focusManager = LocalFocusManager.current

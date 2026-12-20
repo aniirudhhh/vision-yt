@@ -36,9 +36,12 @@ import com.nuvioyt.app.data.TasteStore
 import com.nuvioyt.app.data.VideoItem
 import com.nuvioyt.app.data.YouTubeEngine
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.Request
 
 /**
  * Fails fast (zero retries) on auth/range HTTP rejections (403/404/410/416) so PlayerHost
@@ -127,6 +130,7 @@ class PlayerHost(
     private var loadJob: Job? = null
     private var stallWatchdogJob: Job? = null
     private var prewarmJob: Job? = null
+    private var artworkJob: Job? = null
     private var prewarmedBundle: StreamBundle? = null
     private var prewarmedForVideoId: String? = null
 
@@ -421,6 +425,10 @@ class PlayerHost(
 
     init {
         exoPlayer.addListener(playerListener)
+        PlayerBridge.hasNextProvider = { currentIndex + 1 < queue.size }
+        PlayerBridge.hasPrevProvider = { currentIndex > 0 }
+        PlayerBridge.onSkipNext = { skipNext() }
+        PlayerBridge.onSkipPrevious = { skipPrevious() }
     }
 
     fun openVideo(item: VideoItem) {
@@ -461,6 +469,14 @@ class PlayerHost(
 
     fun skipNext() {
         if (currentIndex + 1 < queue.size) playAt(currentIndex + 1)
+    }
+
+    fun skipPrevious() {
+        if (exoPlayer.currentPosition > 3_500L || currentIndex <= 0) {
+            seekTo(0L)
+        } else {
+            playAt(currentIndex - 1)
+        }
     }
 
     fun togglePlayback() {
@@ -560,6 +576,7 @@ class PlayerHost(
         loadJob?.cancel()
         stallWatchdogJob?.cancel()
         prewarmJob?.cancel()
+        artworkJob?.cancel()
         prewarmedBundle = null
         prewarmedForVideoId = null
         isRecovering = false
@@ -585,6 +602,7 @@ class PlayerHost(
         loadJob?.cancel()
         stallWatchdogJob?.cancel()
         prewarmJob?.cancel()
+        artworkJob?.cancel()
         exoPlayer.removeListener(playerListener)
     }
 
@@ -596,11 +614,18 @@ class PlayerHost(
         val aDash = opt.audioDash
         val durSec = (bundle?.durationSec ?: item.durationSec).coerceAtLeast(1L)
 
+        val titleStr = bundle?.title ?: item.title
+        val artistStr = bundle?.author ?: item.author
+        val thumbUrl = bundle?.thumbnail ?: item.thumbnail
         val meta = MediaMetadata.Builder()
-            .setTitle(bundle?.title ?: item.title)
-            .setArtist(bundle?.author ?: item.author)
-            .setArtworkUri(Uri.parse(bundle?.thumbnail ?: item.thumbnail))
+            .setTitle(titleStr)
+            .setArtist(artistStr)
+            .setDisplayTitle(titleStr)
+            .setSubtitle(artistStr)
+            .setArtworkUri(Uri.parse(thumbUrl))
             .build()
+        PlayerBridge.notifyMetadataUpdated(meta)
+        fetchArtworkForNotification(item.id, titleStr, artistStr, thumbUrl)
 
         val source = when {
             stage == 0 && opt.isAdaptive && vDash != null && aDash != null &&
@@ -666,10 +691,60 @@ class PlayerHost(
         exoPlayer.playWhenReady = true
     }
 
+    /**
+     * Fetches crisp cover art bytes asynchronously and pushes them into MediaMetadata.artworkData
+     * so Lock Screen, Control Panel, and Samsung One UI Now Bar display immediate high-res art
+     * with zero video reload or stutter.
+     */
+    private fun fetchArtworkForNotification(
+        videoId: String,
+        title: String,
+        artist: String,
+        fallbackUrl: String,
+    ) {
+        artworkJob?.cancel()
+        artworkJob = scope.launch {
+            val candidates = if (videoId.length == 11) {
+                listOf(
+                    "https://i.ytimg.com/vi/$videoId/hqdefault.jpg",
+                    "https://i.ytimg.com/vi/$videoId/mqdefault.jpg",
+                    fallbackUrl,
+                ).distinct()
+            } else {
+                listOf(fallbackUrl)
+            }
+            val bytes = withContext(Dispatchers.IO) {
+                for (url in candidates) {
+                    if (url.isBlank()) continue
+                    val got = runCatching {
+                        val req = Request.Builder().url(url).build()
+                        YouTubeEngine.httpClient.newCall(req).execute().use { resp ->
+                            if (resp.isSuccessful) resp.body.bytes() else null
+                        }
+                    }.getOrNull()
+                    if (got != null && got.size in 1_000..1_500_000) return@withContext got
+                }
+                null
+            }
+            if (currentItem?.id == videoId && bytes != null) {
+                val richMeta = MediaMetadata.Builder()
+                    .setTitle(title)
+                    .setArtist(artist)
+                    .setDisplayTitle(title)
+                    .setSubtitle(artist)
+                    .setArtworkUri(Uri.parse(fallbackUrl))
+                    .setArtworkData(bytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+                    .build()
+                PlayerBridge.notifyMetadataUpdated(richMeta)
+            }
+        }
+    }
+
     private fun loadCurrent(item: VideoItem) {
         loadJob?.cancel()
         stallWatchdogJob?.cancel()
         prewarmJob?.cancel()
+        artworkJob?.cancel()
         prewarmedBundle = null
         prewarmedForVideoId = null
         isRecovering = false
@@ -707,8 +782,12 @@ class PlayerHost(
                         val meta = MediaMetadata.Builder()
                             .setTitle(data.title)
                             .setArtist(data.author)
+                            .setDisplayTitle(data.title)
+                            .setSubtitle(data.author)
                             .setArtworkUri(Uri.parse(data.thumbnail))
                             .build()
+                        PlayerBridge.notifyMetadataUpdated(meta)
+                        fetchArtworkForNotification(item.id, data.title, data.author, data.thumbnail)
                         val hls = HlsMediaSource.Factory(dataSourceFactory)
                             .setLoadErrorHandlingPolicy(loadErrorPolicy)
                             .createMediaSource(MediaItem.Builder().setUri(data.hlsUrl).setMediaMetadata(meta).build())

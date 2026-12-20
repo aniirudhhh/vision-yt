@@ -1,31 +1,67 @@
 package com.nuvioyt.app.player
 
+import android.app.NotificationChannel
+import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.os.Build
+import android.util.Log
 import androidx.annotation.OptIn
+import androidx.core.content.ContextCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.ForwardingPlayer
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.SeekParameters
+import androidx.media3.session.DefaultMediaNotificationProvider
+import androidx.media3.session.MediaController
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import androidx.media3.session.SessionToken
+import com.google.common.util.concurrent.ListenableFuture
 import com.nuvioyt.app.MainActivity
+import com.nuvioyt.app.R
 
 /**
- * Shared singleton bridge so MainActivity (PiP check on Home press), PlayerHost, and
- * PlaybackService (background audio + lockscreen/notification controls) all share the exact
- * same ExoPlayer instance with zero reload when minimizing or backgrounding.
+ * Shared singleton bridge so MainActivity, PlayerHost, and PlaybackService (background audio,
+ * system Control Panel / Media Output, Lock Screen, and Samsung One UI Now Bar) all share the
+ * exact same ExoPlayer and MediaSession with zero reload when minimizing or backgrounding.
  */
 object PlayerBridge {
+    private const val TAG = "VisionMediaSession"
+
     @Volatile
     private var exoPlayer: ExoPlayer? = null
 
     @Volatile
+    private var controllerFuture: ListenableFuture<MediaController>? = null
+
+    @Volatile
     var isVideoActive: Boolean = false
+
+    @Volatile
+    var currentMetadata: MediaMetadata = MediaMetadata.EMPTY
+
+    @Volatile
+    var hasNextProvider: () -> Boolean = { false }
+
+    @Volatile
+    var hasPrevProvider: () -> Boolean = { false }
+
+    @Volatile
+    var onSkipNext: () -> Unit = {}
+
+    @Volatile
+    var onSkipPrevious: () -> Unit = {}
+
+    @Volatile
+    internal var activeService: PlaybackService? = null
 
     @OptIn(UnstableApi::class)
     fun getOrCreatePlayer(context: Context): ExoPlayer {
@@ -70,11 +106,37 @@ object PlayerBridge {
     }
 
     fun ensureServiceStarted(context: Context) {
-        val intent = Intent(context.applicationContext, PlaybackService::class.java)
-        runCatching { context.applicationContext.startService(intent) }
+        val appCtx = context.applicationContext
+        val intent = Intent(appCtx, PlaybackService::class.java)
+        runCatching { ContextCompat.startForegroundService(appCtx, intent) }
+            .onFailure { err ->
+                Log.w(TAG, "startForegroundService failed, falling back to startService: ${err.message}")
+                runCatching { appCtx.startService(intent) }
+            }
+        // Connect an official MediaController so Media3's MediaSessionService binds and keeps
+        // the foreground media notification + Lock Screen + Samsung Now Bar live.
+        if (controllerFuture == null) {
+            runCatching {
+                val token = SessionToken(appCtx, ComponentName(appCtx, PlaybackService::class.java))
+                controllerFuture = MediaController.Builder(appCtx, token).buildAsync()
+            }.onFailure { err ->
+                Log.w(TAG, "MediaController connect failed: ${err.message}")
+            }
+        }
+        activeService?.refreshNotification(forceForeground = true)
+    }
+
+    fun notifyMetadataUpdated(metadata: MediaMetadata) {
+        currentMetadata = metadata
+        activeService?.refreshNotification(forceForeground = false)
     }
 
     fun releasePlayer() {
+        controllerFuture?.let { future ->
+            runCatching { MediaController.releaseFuture(future) }
+        }
+        controllerFuture = null
+        currentMetadata = MediaMetadata.EMPTY
         exoPlayer?.let {
             it.stop()
             it.clearMediaItems()
@@ -86,16 +148,99 @@ object PlayerBridge {
 }
 
 /**
- * Foreground MediaSessionService keeping audio alive when screen turns off or user leaves the app,
- * with system notification & Bluetooth/headset media controls.
+ * Production Media3 MediaSessionService driving:
+ * - Android Control Panel / Quick Settings media player
+ * - Lock Screen controls with seek bar & high-res artwork
+ * - Samsung One UI Now Bar live playback card
+ * - Bluetooth / headset / car stereo Next & Previous controls
+ * - Background audio when screen turns off or pressing Home
+ * - Immediate stop & notification removal when swiped from Recents
  */
 @OptIn(UnstableApi::class)
 class PlaybackService : MediaSessionService() {
+    companion object {
+        private const val TAG = "VisionMediaSession"
+        const val CHANNEL_ID = "vision_playback"
+        private const val NOTIFICATION_ID = 1001
+    }
+
     private var mediaSession: MediaSession? = null
+
+    private inner class VisionSessionPlayer(player: Player) : ForwardingPlayer(player) {
+        override fun getAvailableCommands(): Player.Commands {
+            val base = super.getAvailableCommands().buildUpon()
+                .add(Player.COMMAND_PLAY_PAUSE)
+                .add(Player.COMMAND_STOP)
+                .add(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
+                .add(Player.COMMAND_GET_CURRENT_MEDIA_ITEM)
+                .add(Player.COMMAND_GET_METADATA)
+                .add(Player.COMMAND_GET_TIMELINE)
+                .add(Player.COMMAND_SEEK_TO_NEXT)
+                .add(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
+                .add(Player.COMMAND_SEEK_TO_PREVIOUS)
+                .add(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+            return base.build()
+        }
+
+        override fun isCommandAvailable(command: Int): Boolean {
+            return when (command) {
+                Player.COMMAND_SEEK_TO_NEXT,
+                Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
+                Player.COMMAND_SEEK_TO_PREVIOUS,
+                Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
+                Player.COMMAND_PLAY_PAUSE,
+                Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM,
+                Player.COMMAND_GET_METADATA,
+                Player.COMMAND_GET_CURRENT_MEDIA_ITEM,
+                -> true
+                else -> super.isCommandAvailable(command)
+            }
+        }
+
+        override fun hasNextMediaItem(): Boolean = PlayerBridge.hasNextProvider()
+
+        override fun hasPreviousMediaItem(): Boolean = true
+
+        override fun seekToNext() {
+            if (PlayerBridge.hasNextProvider()) {
+                PlayerBridge.onSkipNext()
+            }
+        }
+
+        override fun seekToNextMediaItem() = seekToNext()
+
+        override fun seekToPrevious() {
+            if (currentPosition > 3_500L || !PlayerBridge.hasPrevProvider()) {
+                seekTo(0L)
+            } else {
+                PlayerBridge.onSkipPrevious()
+            }
+        }
+
+        override fun seekToPreviousMediaItem() = seekToPrevious()
+
+        override fun getMediaMetadata(): MediaMetadata {
+            val override = PlayerBridge.currentMetadata
+            return if (override != MediaMetadata.EMPTY) override else super.getMediaMetadata()
+        }
+    }
 
     override fun onCreate() {
         super.onCreate()
-        val player = PlayerBridge.getOrCreatePlayer(this)
+        ensureNotificationChannel()
+
+        val provider = DefaultMediaNotificationProvider.Builder(this)
+            .setChannelId(CHANNEL_ID)
+            .setChannelName(R.string.notification_channel_name)
+            .setNotificationId(NOTIFICATION_ID)
+            .build()
+            .apply {
+                setSmallIcon(R.drawable.ic_stat_vision)
+            }
+        setMediaNotificationProvider(provider)
+
+        val rawPlayer = PlayerBridge.getOrCreatePlayer(this)
+        val sessionPlayer = VisionSessionPlayer(rawPlayer)
         val openAppIntent = PendingIntent.getActivity(
             this,
             0,
@@ -104,26 +249,78 @@ class PlaybackService : MediaSessionService() {
             },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        mediaSession = MediaSession.Builder(this, player)
+
+        val session = MediaSession.Builder(this, sessionPlayer)
+            .setId("vision_main_session")
             .setSessionActivity(openAppIntent)
             .build()
+
+        mediaSession = session
+        // CRITICAL: explicitly register with MediaSessionService so MediaNotificationManager
+        // promotes to foreground and drives Control Panel / Lock Screen / Samsung Now Bar!
+        addSession(session)
+        PlayerBridge.activeService = this
+        Log.d(TAG, "PlaybackService created & session registered (id=${session.id})")
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val result = super.onStartCommand(intent, flags, startId)
+        refreshNotification(forceForeground = PlayerBridge.isVideoActive)
+        return result
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
 
+    internal fun refreshNotification(forceForeground: Boolean) {
+        val session = mediaSession ?: return
+        runCatching {
+            onUpdateNotification(session, forceForeground)
+            Log.d(TAG, "onUpdateNotification(fg=$forceForeground) title=${PlayerBridge.currentMetadata.title}")
+        }.onFailure { err ->
+            Log.w(TAG, "onUpdateNotification failed: ${err.message}")
+        }
+    }
+
+    private fun ensureNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val nm = getSystemService(NotificationManager::class.java) ?: return
+            val existing = nm.getNotificationChannel(CHANNEL_ID)
+            if (existing == null) {
+                val ch = NotificationChannel(
+                    CHANNEL_ID,
+                    getString(R.string.notification_channel_name),
+                    NotificationManager.IMPORTANCE_LOW,
+                ).apply {
+                    description = "Active video and music playback controls"
+                    setShowBadge(false)
+                    lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
+                }
+                nm.createNotificationChannel(ch)
+            }
+        }
+    }
+
     override fun onTaskRemoved(rootIntent: Intent?) {
         // Stop playback & tear down the media session immediately when swiped from Recents
-        // (Home press / screen off do NOT trigger onTaskRemoved, so background playback stays intact.)
-        PlayerBridge.releasePlayer()
-        mediaSession?.release()
+        // (Home press / screen off do NOT trigger onTaskRemoved, so background playback & Now Bar stay intact.)
+        PlayerBridge.activeService = null
+        mediaSession?.let {
+            runCatching { removeSession(it) }
+            runCatching { it.release() }
+        }
         mediaSession = null
+        PlayerBridge.releasePlayer()
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
         super.onTaskRemoved(rootIntent)
     }
 
     override fun onDestroy() {
-        mediaSession?.release()
+        PlayerBridge.activeService = null
+        mediaSession?.let {
+            runCatching { removeSession(it) }
+            runCatching { it.release() }
+        }
         mediaSession = null
         PlayerBridge.releasePlayer()
         stopForeground(STOP_FOREGROUND_REMOVE)
