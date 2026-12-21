@@ -1555,6 +1555,44 @@ fun PlayerScreen(
                                 }
                             }
                         }
+
+                        // Subtle floating SponsorBlock skip notice with one-tap Undo
+                        host.sponsorNotice?.let { notice ->
+                            if (!isInPip && !host.isMinimized) {
+                                Row(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomStart)
+                                        .padding(start = 12.dp, bottom = 14.dp)
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(Color(0xD9111111))
+                                        .border(0.75.dp, palette.borderStrong, RoundedCornerShape(999.dp))
+                                        .padding(start = 12.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Text(
+                                        text = "Skipped ${notice.label}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = Color.White,
+                                        maxLines = 1,
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .background(palette.accent)
+                                            .clickable { host.undoSponsorSkip() }
+                                            .padding(horizontal = 10.dp, vertical = 3.dp),
+                                    ) {
+                                        Text(
+                                            text = "Undo",
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                            color = palette.onAccent,
+                                            maxLines = 1,
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

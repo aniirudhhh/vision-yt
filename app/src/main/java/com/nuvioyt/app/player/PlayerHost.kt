@@ -31,6 +31,8 @@ import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import com.nuvioyt.app.data.AppSettingsStore
 import com.nuvioyt.app.data.QualityOption
+import com.nuvioyt.app.data.SponsorBlockClient
+import com.nuvioyt.app.data.SponsorSegment
 import com.nuvioyt.app.data.StreamBundle
 import com.nuvioyt.app.data.TasteStore
 import com.nuvioyt.app.data.VideoItem
@@ -67,6 +69,13 @@ private class VisionLoadErrorPolicy : DefaultLoadErrorHandlingPolicy() {
 
     override fun getMinimumLoadableRetryCount(dataType: Int): Int = 2
 }
+
+data class SponsorNotice(
+    val label: String,
+    val fromMs: Long,
+    val toMs: Long,
+    val segmentUuid: String,
+)
 
 /**
  * Hoisted playback state owner that lives above Home/Search/Library/PlayerScreen so minimizing
@@ -155,16 +164,23 @@ class PlayerHost(
         private set
     var videoSwitchCount by mutableIntStateOf(0)
         private set
+    var sponsorSegments by mutableStateOf<List<SponsorSegment>>(emptyList())
+        private set
+    var sponsorNotice by mutableStateOf<SponsorNotice?>(null)
+        private set
 
     private var fallbackStage by mutableIntStateOf(0)
     private var refreshAttempts by mutableIntStateOf(0)
     private val failedClients = mutableSetOf<String>()
+    private val skippedSponsorUuids = mutableSetOf<String>()
     private var isRecovering by mutableStateOf(false)
     private var lastSavedPosMs: Long = 0L
     private var loadJob: Job? = null
     private var stallWatchdogJob: Job? = null
     private var prewarmJob: Job? = null
     private var artworkJob: Job? = null
+    private var sponsorJob: Job? = null
+    private var sponsorNoticeJob: Job? = null
     private var prewarmedBundle: StreamBundle? = null
     private var prewarmedForVideoId: String? = null
 
@@ -463,6 +479,41 @@ class PlayerHost(
         PlayerBridge.hasPrevProvider = { currentIndex > 0 }
         PlayerBridge.onSkipNext = { skipNext() }
         PlayerBridge.onSkipPrevious = { skipPrevious() }
+        // Reattach seamlessly if Android/One UI ever recreated MainActivity while audio kept playing
+        if (PlayerBridge.isVideoActive &&
+            PlayerBridge.activeQueue.isNotEmpty() &&
+            exoPlayer.playbackState != Player.STATE_IDLE
+        ) {
+            queue = PlayerBridge.activeQueue
+            currentIndex = PlayerBridge.activeIndex.coerceIn(0, queue.lastIndex)
+            bundle = PlayerBridge.activeBundle
+            selectedQuality = PlayerBridge.activeQuality
+            isMinimized = PlayerBridge.activeIsMinimized
+            isSaved = PlayerBridge.activeIsSaved
+            reaction = PlayerBridge.activeReaction
+            isPlaying = exoPlayer.isPlaying
+            isBuffering = exoPlayer.playbackState == Player.STATE_BUFFERING
+            positionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+            durationMs = exoPlayer.duration.takeIf { it > 0L } ?: (currentItem?.durationSec ?: 0L) * 1000L
+            bufferedMs = exoPlayer.bufferedPosition.coerceAtLeast(0L)
+            isVideoTransitioning = false
+        }
+    }
+
+    private fun syncSnapshot() {
+        if (queue.isNotEmpty()) {
+            PlayerBridge.saveSnapshot(
+                queue = queue,
+                index = currentIndex,
+                bundle = bundle,
+                quality = selectedQuality,
+                isMinimized = isMinimized,
+                isSaved = isSaved,
+                reaction = reaction,
+            )
+        } else {
+            PlayerBridge.clearSnapshot()
+        }
     }
 
     fun openVideo(item: VideoItem) {
@@ -543,26 +594,31 @@ class PlayerHost(
 
     fun minimize() {
         isMinimized = true
+        syncSnapshot()
     }
 
     fun expand() {
         isMinimized = false
+        syncSnapshot()
     }
 
     fun toggleSaved() {
         val item = currentItem ?: return
         isSaved = TasteStore.toggleSaved(item)
+        syncSnapshot()
         onLibraryChanged()
     }
 
     fun toggleLike() {
         val item = currentItem ?: return
         reaction = TasteStore.toggleLike(item)
+        syncSnapshot()
     }
 
     fun toggleDislike() {
         val item = currentItem ?: return
         reaction = TasteStore.toggleDislike(item)
+        syncSnapshot()
     }
 
     fun refreshProgress() {
@@ -572,6 +628,35 @@ class PlayerHost(
         if (dur > 0L) durationMs = dur
         bufferedMs = exoPlayer.bufferedPosition.coerceAtLeast(0L)
         val item = currentItem
+        val appPrefs = AppSettingsStore.current
+        if (item != null && !item.isLive && !isBuffering &&
+            appPrefs.sponsorBlockEnabled && appPrefs.sponsorBlockAutoSkip &&
+            sponsorSegments.isNotEmpty()
+        ) {
+            val hit = sponsorSegments.firstOrNull { seg ->
+                seg.uuid !in skippedSponsorUuids &&
+                    pos >= seg.startMs &&
+                    pos < seg.endMs - 400L
+            }
+            if (hit != null) {
+                skippedSponsorUuids += hit.uuid
+                val targetMs = if (dur > 0L) hit.endMs.coerceAtMost(dur - 250L) else hit.endMs
+                seekTo(targetMs)
+                sponsorNotice = SponsorNotice(
+                    label = hit.label,
+                    fromMs = pos,
+                    toMs = targetMs,
+                    segmentUuid = hit.uuid,
+                )
+                sponsorNoticeJob?.cancel()
+                sponsorNoticeJob = scope.launch {
+                    delay(4_500L)
+                    sponsorNotice = null
+                }
+                Log.d("VisionSponsorBlock", "Auto-skipped ${hit.category} (${pos}ms -> ${targetMs}ms) on ${item.id}")
+                return
+            }
+        }
         if (item != null && !item.isLive && dur > 0L && kotlin.math.abs(pos - lastSavedPosMs) >= 5_000L) {
             lastSavedPosMs = pos
             TasteStore.recordPosition(item.id, pos, dur)
@@ -601,6 +686,14 @@ class PlayerHost(
         }
     }
 
+    fun undoSponsorSkip() {
+        val notice = sponsorNotice ?: return
+        sponsorNoticeJob?.cancel()
+        sponsorNotice = null
+        skippedSponsorUuids += notice.segmentUuid
+        seekTo(notice.fromMs)
+    }
+
     fun close() {
         currentItem?.let { item ->
             if (!item.isLive) {
@@ -611,6 +704,11 @@ class PlayerHost(
         stallWatchdogJob?.cancel()
         prewarmJob?.cancel()
         artworkJob?.cancel()
+        sponsorJob?.cancel()
+        sponsorNoticeJob?.cancel()
+        sponsorSegments = emptyList()
+        sponsorNotice = null
+        skippedSponsorUuids.clear()
         prewarmedBundle = null
         prewarmedForVideoId = null
         isRecovering = false
@@ -619,6 +717,7 @@ class PlayerHost(
         exoPlayer.stop()
         exoPlayer.clearMediaItems()
         PlayerBridge.isVideoActive = false
+        PlayerBridge.clearSnapshot()
         queue = emptyList()
         currentIndex = 0
         bundle = null
@@ -633,10 +732,13 @@ class PlayerHost(
     }
 
     fun dispose() {
+        syncSnapshot()
         loadJob?.cancel()
         stallWatchdogJob?.cancel()
         prewarmJob?.cancel()
         artworkJob?.cancel()
+        sponsorJob?.cancel()
+        sponsorNoticeJob?.cancel()
         exoPlayer.removeListener(playerListener)
     }
 
@@ -715,6 +817,7 @@ class PlayerHost(
         }
 
         PlayerBridge.isVideoActive = true
+        syncSnapshot()
         PlayerBridge.ensureServiceStarted(context)
 
         exoPlayer.stop()
@@ -780,6 +883,11 @@ class PlayerHost(
         stallWatchdogJob?.cancel()
         prewarmJob?.cancel()
         artworkJob?.cancel()
+        sponsorJob?.cancel()
+        sponsorNoticeJob?.cancel()
+        sponsorSegments = emptyList()
+        sponsorNotice = null
+        skippedSponsorUuids.clear()
         prewarmedBundle = null
         prewarmedForVideoId = null
         isRecovering = false
@@ -801,6 +909,16 @@ class PlayerHost(
         TasteStore.recordPlay(item)
         onLibraryChanged()
         PlayerBridge.isVideoActive = true
+        syncSnapshot()
+
+        if (!item.isLive && AppSettingsStore.current.sponsorBlockEnabled) {
+            sponsorJob = scope.launch {
+                val segments = SponsorBlockClient.getSegments(item.id)
+                if (currentItem?.id == item.id) {
+                    sponsorSegments = segments
+                }
+            }
+        }
 
         loadJob = scope.launch {
             runCatching { YouTubeEngine.loadStreamData(item.id) }

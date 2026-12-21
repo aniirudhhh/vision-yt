@@ -122,6 +122,15 @@ class MainActivity : ComponentActivity() {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         isInPipState = isInPictureInPictureMode
     }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        // If MainActivity is finishing (closed / swiped away) and not merely rotating,
+        // stop background playback and remove the notification cleanly.
+        if (isFinishing && !isChangingConfigurations) {
+            PlayerBridge.stopAndKillService(applicationContext)
+        }
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

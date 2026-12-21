@@ -58,6 +58,8 @@ data class AppSettings(
     val autoplayRadio: Boolean = true,
     val ambientMode: Boolean = true,
     val showLyricsButton: Boolean = true,
+    val sponsorBlockEnabled: Boolean = true,
+    val sponsorBlockAutoSkip: Boolean = true,
     val defaultSpeed: Float = 1.0f,
     val doubleTapSeekSec: Int = 10,
     // Controls & Gestures

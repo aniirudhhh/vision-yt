@@ -27,6 +27,9 @@ import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
 import com.nuvioyt.app.MainActivity
 import com.nuvioyt.app.R
+import com.nuvioyt.app.data.QualityOption
+import com.nuvioyt.app.data.StreamBundle
+import com.nuvioyt.app.data.VideoItem
 
 /**
  * Shared singleton bridge so MainActivity, PlayerHost, and PlaybackService (background audio,
@@ -47,6 +50,57 @@ object PlayerBridge {
 
     @Volatile
     var currentMetadata: MediaMetadata = MediaMetadata.EMPTY
+
+    // Live UI session snapshot so if Android/One UI ever destroys & recreates MainActivity
+    // while PlaybackService is still alive, PlayerHost seamlessly reattaches with zero reload.
+    @Volatile
+    var activeQueue: List<VideoItem> = emptyList()
+
+    @Volatile
+    var activeIndex: Int = 0
+
+    @Volatile
+    var activeBundle: StreamBundle? = null
+
+    @Volatile
+    var activeQuality: QualityOption? = null
+
+    @Volatile
+    var activeIsMinimized: Boolean = false
+
+    @Volatile
+    var activeIsSaved: Boolean = false
+
+    @Volatile
+    var activeReaction: Int = 0
+
+    fun saveSnapshot(
+        queue: List<VideoItem>,
+        index: Int,
+        bundle: StreamBundle?,
+        quality: QualityOption?,
+        isMinimized: Boolean,
+        isSaved: Boolean,
+        reaction: Int,
+    ) {
+        activeQueue = queue
+        activeIndex = index
+        activeBundle = bundle
+        activeQuality = quality
+        activeIsMinimized = isMinimized
+        activeIsSaved = isSaved
+        activeReaction = reaction
+    }
+
+    fun clearSnapshot() {
+        activeQueue = emptyList()
+        activeIndex = 0
+        activeBundle = null
+        activeQuality = null
+        activeIsMinimized = false
+        activeIsSaved = false
+        activeReaction = 0
+    }
 
     @Volatile
     var hasNextProvider: () -> Boolean = { false }
@@ -133,12 +187,29 @@ object PlayerBridge {
         activeService?.refreshNotification(forceForeground = false)
     }
 
+    fun stopAndKillService(context: Context) {
+        val appCtx = context.applicationContext
+        val svc = activeService
+        activeService = null
+        releasePlayer()
+        runCatching {
+            val nm = appCtx.getSystemService(NotificationManager::class.java)
+            nm?.cancel(PlaybackService.NOTIFICATION_ID)
+        }
+        if (svc != null) {
+            runCatching { svc.stopForeground(android.app.Service.STOP_FOREGROUND_REMOVE) }
+            runCatching { svc.stopSelf() }
+        }
+        runCatching { appCtx.stopService(Intent(appCtx, PlaybackService::class.java)) }
+    }
+
     fun releasePlayer() {
         controllerFuture?.let { future ->
             runCatching { MediaController.releaseFuture(future) }
         }
         controllerFuture = null
         currentMetadata = MediaMetadata.EMPTY
+        clearSnapshot()
         exoPlayer?.let {
             it.stop()
             it.clearMediaItems()
@@ -163,7 +234,7 @@ class PlaybackService : MediaSessionService() {
     companion object {
         private const val TAG = "VisionMediaSession"
         const val CHANNEL_ID = "vision_playback"
-        private const val NOTIFICATION_ID = 1001
+        internal const val NOTIFICATION_ID = 1001
     }
 
     private var mediaSession: MediaSession? = null
@@ -320,9 +391,11 @@ class PlaybackService : MediaSessionService() {
         }
         mediaSession = null
         PlayerBridge.releasePlayer()
+        runCatching {
+            getSystemService(NotificationManager::class.java)?.cancel(NOTIFICATION_ID)
+        }
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
-        super.onTaskRemoved(rootIntent)
     }
 
     override fun onDestroy() {
@@ -333,6 +406,9 @@ class PlaybackService : MediaSessionService() {
         }
         mediaSession = null
         PlayerBridge.releasePlayer()
+        runCatching {
+            getSystemService(NotificationManager::class.java)?.cancel(NOTIFICATION_ID)
+        }
         stopForeground(STOP_FOREGROUND_REMOVE)
         super.onDestroy()
     }

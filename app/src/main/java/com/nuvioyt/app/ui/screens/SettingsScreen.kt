@@ -636,6 +636,30 @@ private fun PlaybackSubPage(settings: AppSettings) {
         }
 
         item {
+            SettingsSectionLabel("SponsorBlock")
+            Spacer(Modifier.height(8.dp))
+            SettingsCard {
+                SettingsSwitchRow(
+                    title = "Enable SponsorBlock",
+                    description = "Skip sponsors, intros, outros, and self-promo (hash-prefix privacy)",
+                    checked = settings.sponsorBlockEnabled,
+                    onCheckedChange = { enabled ->
+                        AppSettingsStore.update { it.copy(sponsorBlockEnabled = enabled) }
+                    },
+                )
+                SettingsDividerFull()
+                SettingsSwitchRow(
+                    title = "Auto-skip segments",
+                    description = "Jump past sponsor segments automatically with an Undo pill",
+                    checked = settings.sponsorBlockAutoSkip,
+                    onCheckedChange = { enabled ->
+                        AppSettingsStore.update { it.copy(sponsorBlockAutoSkip = enabled) }
+                    },
+                )
+            }
+        }
+
+        item {
             SettingsSectionLabel("Speed and queue")
             Spacer(Modifier.height(8.dp))
             SettingsCard {
