@@ -156,7 +156,8 @@ fun DownloadQualitySheet(
                             )
                         }
                         Text(
-                            text = "${DownloadStore.formatBytes(active.downloadedBytes)} / ${DownloadStore.formatBytes(active.totalBytes)}",
+                            text = "${DownloadStore.formatBytes(active.downloadedBytes)} / ${DownloadStore.formatBytes(active.totalBytes)}" +
+                                if (active.bytesPerSec > 0L) " · ${DownloadStore.formatBytes(active.bytesPerSec)}/s" else "",
                             style = MaterialTheme.typography.bodySmall,
                             color = palette.textMuted,
                         )

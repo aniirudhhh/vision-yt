@@ -11,6 +11,9 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
@@ -21,8 +24,11 @@ import okhttp3.Request
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.io.RandomAccessFile
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 
 @Serializable
 data class DownloadEntry(
@@ -49,6 +55,7 @@ data class ActiveDownload(
     val isAudioOnly: Boolean,
     val downloadedBytes: Long,
     val totalBytes: Long,
+    val bytesPerSec: Long = 0L,
     val statusText: String = "Downloading",
     val error: String? = null,
 ) {
@@ -67,6 +74,11 @@ object DownloadStore {
     private const val TAG = "VisionDownloader"
     private const val INDEX_FILE = "downloads.json"
     private const val DOWNLOADS_DIR = "downloads"
+    // Bounded parallel Range chunks bypass YouTube's single-stream playback-rate throttle
+    // (~1–2 MB/s -> full CDN burst speed on Wi-Fi).
+    private const val CHUNK_SIZE_BYTES = 2L * 1024L * 1024L // 2 MB
+    private const val PARALLEL_WORKERS = 4
+    private const val MIN_SIZE_FOR_CHUNKED = 2L * 1024L * 1024L
 
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -75,7 +87,7 @@ object DownloadStore {
     private var indexFile: File? = null
 
     private val jobs = ConcurrentHashMap<String, Job>()
-    private val activeCalls = ConcurrentHashMap<String, Call>()
+    private val activeCalls = ConcurrentHashMap<String, MutableSet<Call>>()
 
     private val _completed = MutableStateFlow<List<DownloadEntry>>(emptyList())
     val completed: StateFlow<List<DownloadEntry>> = _completed.asStateFlow()
@@ -268,7 +280,9 @@ object DownloadStore {
     }
 
     fun cancelDownload(videoId: String) {
-        activeCalls.remove(videoId)?.cancel()
+        activeCalls.remove(videoId)?.let { calls ->
+            synchronized(calls) { calls.forEach { it.cancel() } }
+        }
         jobs.remove(videoId)?.cancel()
         removeActive(videoId)
         val dir = rootDir ?: return
@@ -293,7 +307,7 @@ object DownloadStore {
         }
     }
 
-    private fun downloadStream(
+    private suspend fun downloadStream(
         videoId: String,
         url: String,
         target: File,
@@ -304,65 +318,256 @@ object DownloadStore {
         val temp = File(target.parentFile, "${target.name}.part")
         temp.delete()
 
+        val callSet = activeCalls.computeIfAbsent(videoId) { mutableSetOf() }
+        val totalLen = probeContentLength(url, callSet)
+
+        val actualBytes = if (totalLen >= MIN_SIZE_FOR_CHUNKED) {
+            downloadChunkedParallel(
+                videoId = videoId,
+                url = url,
+                temp = temp,
+                totalLen = totalLen,
+                baseDownloaded = baseDownloaded,
+                overallEstimate = maxOf(overallEstimate, baseDownloaded + totalLen),
+                statusLabel = statusLabel,
+                callSet = callSet,
+            )
+        } else {
+            downloadSingleStream(
+                videoId = videoId,
+                url = url,
+                temp = temp,
+                baseDownloaded = baseDownloaded,
+                overallEstimate = if (totalLen > 0L) maxOf(overallEstimate, baseDownloaded + totalLen) else overallEstimate,
+                statusLabel = statusLabel,
+                callSet = callSet,
+            )
+        }
+
+        if (actualBytes <= 0L) {
+            temp.delete()
+            throw IOException("Empty stream")
+        }
+        if (target.exists()) target.delete()
+        if (!temp.renameTo(target)) {
+            temp.copyTo(target, overwrite = true)
+            temp.delete()
+        }
+        return actualBytes
+    }
+
+    private fun probeContentLength(url: String, callSet: MutableSet<Call>): Long {
+        return runCatching {
+            val req = Request.Builder()
+                .url(url)
+                .header("Accept-Encoding", "identity")
+                .header("Range", "bytes=0-0")
+                .build()
+            val call = YouTubeEngine.mediaHttpClient.newCall(req)
+            synchronized(callSet) { callSet.add(call) }
+            try {
+                call.execute().use { resp ->
+                    val cr = resp.header("Content-Range")
+                    if (!cr.isNullOrBlank() && cr.contains('/')) {
+                        val total = cr.substringAfter('/').trim().toLongOrNull()
+                        if (total != null && total > 0L) return total
+                    }
+                    if (resp.code == 200) {
+                        resp.body.contentLength().takeIf { it > 0L } ?: -1L
+                    } else -1L
+                }
+            } finally {
+                synchronized(callSet) { callSet.remove(call) }
+            }
+        }.getOrDefault(-1L)
+    }
+
+    private suspend fun downloadChunkedParallel(
+        videoId: String,
+        url: String,
+        temp: File,
+        totalLen: Long,
+        baseDownloaded: Long,
+        overallEstimate: Long,
+        statusLabel: String,
+        callSet: MutableSet<Call>,
+    ): Long {
+        // Pre-allocate exact file size once so parallel workers write non-overlapping byte ranges cleanly
+        RandomAccessFile(temp, "rw").use { it.setLength(totalLen) }
+
+        val chunkCount = ((totalLen + CHUNK_SIZE_BYTES - 1L) / CHUNK_SIZE_BYTES).toInt()
+        val nextChunk = AtomicInteger(0)
+        val downloadedAtomic = AtomicLong(0L)
+        val lastEmitMs = AtomicLong(SystemClock.elapsedRealtime())
+        val lastSpeedBytes = AtomicLong(0L)
+        val lastSpeedTimeMs = AtomicLong(SystemClock.elapsedRealtime())
+        val currentSpeed = AtomicLong(0L)
+
+        coroutineScope {
+            val workers = (0 until minOf(PARALLEL_WORKERS, chunkCount)).map {
+                async(Dispatchers.IO) {
+                    val buf = ByteArray(128 * 1024)
+                    while (true) {
+                        if (jobs[videoId]?.isActive == false) throw CancellationException("Canceled")
+                        val idx = nextChunk.getAndIncrement()
+                        if (idx >= chunkCount) break
+                        val start = idx * CHUNK_SIZE_BYTES
+                        val end = minOf(start + CHUNK_SIZE_BYTES - 1L, totalLen - 1L)
+                        var attempt = 0
+                        var ok = false
+                        var lastErr: Throwable? = null
+                        while (attempt < 3 && !ok) {
+                            attempt++
+                            try {
+                                val req = Request.Builder()
+                                    .url(url)
+                                    .header("Accept-Encoding", "identity")
+                                    .header("Range", "bytes=$start-$end")
+                                    .build()
+                                val call = YouTubeEngine.mediaHttpClient.newCall(req)
+                                synchronized(callSet) { callSet.add(call) }
+                                try {
+                                    call.execute().use { resp ->
+                                        if (!resp.isSuccessful && resp.code != 206) {
+                                            throw IOException("HTTP ${resp.code}")
+                                        }
+                                        RandomAccessFile(temp, "rw").use { raf ->
+                                            raf.seek(start)
+                                            var writtenForChunk = 0L
+                                            val expectedLen = (end - start + 1L)
+                                            resp.body.byteStream().use { input ->
+                                                while (writtenForChunk < expectedLen) {
+                                                    if (jobs[videoId]?.isActive == false) {
+                                                        throw CancellationException("Canceled")
+                                                    }
+                                                    val toRead = minOf(buf.size.toLong(), expectedLen - writtenForChunk).toInt()
+                                                    val n = input.read(buf, 0, toRead)
+                                                    if (n == -1) break
+                                                    raf.write(buf, 0, n)
+                                                    writtenForChunk += n
+                                                    val totalNow = downloadedAtomic.addAndGet(n.toLong())
+                                                    val now = SystemClock.elapsedRealtime()
+                                                    val prevEmit = lastEmitMs.get()
+                                                    if (now - prevEmit >= 180L && lastEmitMs.compareAndSet(prevEmit, now)) {
+                                                        val dt = (now - lastSpeedTimeMs.get()).coerceAtLeast(1L)
+                                                        if (dt >= 400L) {
+                                                            val db = totalNow - lastSpeedBytes.get()
+                                                            currentSpeed.set((db * 1000L) / dt)
+                                                            lastSpeedBytes.set(totalNow)
+                                                            lastSpeedTimeMs.set(now)
+                                                        }
+                                                        _active.value[videoId]?.let { cur ->
+                                                            updateActive(
+                                                                videoId,
+                                                                cur.copy(
+                                                                    downloadedBytes = baseDownloaded + totalNow,
+                                                                    totalBytes = overallEstimate,
+                                                                    bytesPerSec = currentSpeed.get(),
+                                                                    statusText = statusLabel,
+                                                                    error = null,
+                                                                ),
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            if (writtenForChunk < expectedLen) {
+                                                downloadedAtomic.addAndGet(-writtenForChunk)
+                                                throw IOException("Incomplete chunk ($writtenForChunk/$expectedLen)")
+                                            }
+                                        }
+                                    }
+                                    ok = true
+                                } finally {
+                                    synchronized(callSet) { callSet.remove(call) }
+                                }
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                lastErr = e
+                                if (attempt >= 3) throw lastErr
+                            }
+                        }
+                    }
+                }
+            }
+            workers.awaitAll()
+        }
+        return totalLen
+    }
+
+    private fun downloadSingleStream(
+        videoId: String,
+        url: String,
+        temp: File,
+        baseDownloaded: Long,
+        overallEstimate: Long,
+        statusLabel: String,
+        callSet: MutableSet<Call>,
+    ): Long {
         val req = Request.Builder()
             .url(url)
             .header("Accept-Encoding", "identity")
             .build()
 
         val call = YouTubeEngine.mediaHttpClient.newCall(req)
-        activeCalls[videoId] = call
+        synchronized(callSet) { callSet.add(call) }
 
-        call.execute().use { resp ->
-            if (!resp.isSuccessful) {
-                throw IOException("HTTP ${resp.code}")
-            }
-            val body = resp.body
-            val partLen = body.contentLength().takeIf { it > 0L } ?: 0L
-            val combinedTotal = if (partLen > 0L) maxOf(overallEstimate, baseDownloaded + partLen) else overallEstimate
-            val buffer = ByteArray(32 * 1024)
-            var readTotal = 0L
-            var lastEmit = 0L
+        try {
+            call.execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    throw IOException("HTTP ${resp.code}")
+                }
+                val body = resp.body
+                val partLen = body.contentLength().takeIf { it > 0L } ?: 0L
+                val combinedTotal = if (partLen > 0L) maxOf(overallEstimate, baseDownloaded + partLen) else overallEstimate
+                val buffer = ByteArray(128 * 1024)
+                var readTotal = 0L
+                var lastEmit = 0L
+                var lastSpeedBytes = 0L
+                var lastSpeedTime = SystemClock.elapsedRealtime()
+                var speed = 0L
 
-            body.byteStream().use { input ->
-                FileOutputStream(temp).use { output ->
-                    while (true) {
-                        if (jobs[videoId]?.isActive == false) {
-                            throw CancellationException("Canceled")
-                        }
-                        val n = input.read(buffer)
-                        if (n == -1) break
-                        output.write(buffer, 0, n)
-                        readTotal += n
-                        val now = SystemClock.elapsedRealtime()
-                        if (now - lastEmit >= 120L) {
-                            lastEmit = now
-                            _active.value[videoId]?.let { cur ->
-                                updateActive(
-                                    videoId,
-                                    cur.copy(
-                                        downloadedBytes = baseDownloaded + readTotal,
-                                        totalBytes = combinedTotal,
-                                        statusText = statusLabel,
-                                        error = null,
-                                    ),
-                                )
+                body.byteStream().use { input ->
+                    FileOutputStream(temp).use { output ->
+                        while (true) {
+                            if (jobs[videoId]?.isActive == false) {
+                                throw CancellationException("Canceled")
+                            }
+                            val n = input.read(buffer)
+                            if (n == -1) break
+                            output.write(buffer, 0, n)
+                            readTotal += n
+                            val now = SystemClock.elapsedRealtime()
+                            if (now - lastEmit >= 160L) {
+                                lastEmit = now
+                                val dt = (now - lastSpeedTime).coerceAtLeast(1L)
+                                if (dt >= 400L) {
+                                    speed = ((readTotal - lastSpeedBytes) * 1000L) / dt
+                                    lastSpeedBytes = readTotal
+                                    lastSpeedTime = now
+                                }
+                                _active.value[videoId]?.let { cur ->
+                                    updateActive(
+                                        videoId,
+                                        cur.copy(
+                                            downloadedBytes = baseDownloaded + readTotal,
+                                            totalBytes = combinedTotal,
+                                            bytesPerSec = speed,
+                                            statusText = statusLabel,
+                                            error = null,
+                                        ),
+                                    )
+                                }
                             }
                         }
+                        output.flush()
                     }
-                    output.flush()
                 }
+                return readTotal
             }
-
-            if (readTotal <= 0L) {
-                temp.delete()
-                throw IOException("Empty stream")
-            }
-            if (target.exists()) target.delete()
-            if (!temp.renameTo(target)) {
-                temp.copyTo(target, overwrite = true)
-                temp.delete()
-            }
-            return readTotal
+        } finally {
+            synchronized(callSet) { callSet.remove(call) }
         }
     }
 

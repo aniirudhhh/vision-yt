@@ -248,7 +248,8 @@ private fun ActiveDownloadRow(
                             "Failed: ${dl.error}"
                         } else {
                             "${dl.statusText} · ${dl.qualityLabel}" +
-                                (dl.progress?.let { " · ${(it * 100f).toInt()}%" } ?: "")
+                                (dl.progress?.let { " · ${(it * 100f).toInt()}%" } ?: "") +
+                                if (dl.bytesPerSec > 0L) " · ${DownloadStore.formatBytes(dl.bytesPerSec)}/s" else ""
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = if (dl.error != null) palette.danger else palette.textMuted,
