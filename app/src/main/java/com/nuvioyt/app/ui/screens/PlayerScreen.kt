@@ -723,6 +723,7 @@ fun PlayerScreen(
                     isLocked = isLocked,
                     isSaved = host.isSaved,
                     isFullscreen = true,
+                    isDownloaded = completedDownloads.any { it.video.id == currentItem.id },
                     hasNext = host.hasNext,
                     showRemainingTime = showRemainingTime,
                     showControls = controlsVisible,
@@ -739,6 +740,7 @@ fun PlayerScreen(
                     onSkipNext = { host.skipNext() },
                     onQualityClick = { showQualitySheet = true },
                     onSpeedClick = { showSpeedSheet = true },
+                    onDownloadClick = { showDownloadSheet = true },
                     onResizeClick = {
                         resizeMode = resizeMode.next()
                         showTransientFeedback(NuvioGestureFeedback.TextFeedback(message = resizeMode.label))
@@ -1523,6 +1525,7 @@ fun PlayerScreen(
                                 isFullscreen = false,
                                 hasNext = host.hasNext,
                                 showRemainingTime = showRemainingTime,
+                                isDownloaded = completedDownloads.any { it.video.id == currentItem.id },
                                 showControls = controlsVisible,
                                 onInteraction = ::bumpInteraction,
                                 onBack = { requestMinimize() },
@@ -1537,6 +1540,7 @@ fun PlayerScreen(
                                 onSkipNext = { host.skipNext() },
                                 onQualityClick = { showQualitySheet = true },
                                 onSpeedClick = { showSpeedSheet = true },
+                                onDownloadClick = { showDownloadSheet = true },
                                 onResizeClick = {
                                     resizeMode = resizeMode.next()
                                     showTransientFeedback(NuvioGestureFeedback.TextFeedback(message = resizeMode.label))

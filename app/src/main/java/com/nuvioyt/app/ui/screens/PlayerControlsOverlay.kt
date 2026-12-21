@@ -173,6 +173,7 @@ internal fun NuvioPlayerControlsShell(
     resizeMode: NuvioResizeMode,
     isLocked: Boolean,
     isSaved: Boolean,
+    isDownloaded: Boolean = false,
     isFullscreen: Boolean,
     hasNext: Boolean,
     showRemainingTime: Boolean,
@@ -186,6 +187,7 @@ internal fun NuvioPlayerControlsShell(
     onSkipNext: () -> Unit,
     onQualityClick: () -> Unit,
     onSpeedClick: () -> Unit,
+    onDownloadClick: (() -> Unit)? = null,
     onResizeClick: () -> Unit,
     onQueueClick: () -> Unit,
     onSaveClick: () -> Unit,
@@ -261,9 +263,9 @@ internal fun NuvioPlayerControlsShell(
                         modifier = Modifier.size(48.dp),
                     ) {
                         Icon(
-                            imageVector = if (isLocked) VisionIcons.Unlock else VisionIcons.Lock,
+                            imageVector = if (isLocked) VisionIcons.Lock else VisionIcons.Unlock,
                             contentDescription = if (isLocked) "Unlock controls" else "Lock controls",
-                            tint = Color.White,
+                            tint = if (isLocked) NuvioPlayerAccent else Color.White,
                             modifier = Modifier.size(22.dp),
                         )
                     }
@@ -284,9 +286,9 @@ internal fun NuvioPlayerControlsShell(
                         modifier = Modifier.size(44.dp),
                     ) {
                         Icon(
-                            imageVector = if (isLocked) VisionIcons.Unlock else VisionIcons.Lock,
+                            imageVector = if (isLocked) VisionIcons.Lock else VisionIcons.Unlock,
                             contentDescription = if (isLocked) "Unlock controls" else "Lock controls",
-                            tint = Color.White,
+                            tint = if (isLocked) NuvioPlayerAccent else Color.White,
                             modifier = Modifier.size(20.dp),
                         )
                     }
@@ -489,6 +491,19 @@ internal fun NuvioPlayerControlsShell(
                                     onSpeedClick()
                                 },
                             )
+                            if (onDownloadClick != null && !isLive) {
+                                NuvioPlayerActionIcon(
+                                    icon = if (isDownloaded) VisionIcons.Check else VisionIcons.Download,
+                                    description = if (isDownloaded) "Downloaded" else "Download",
+                                    iconSize = 21.dp,
+                                    buttonSize = if (isFullscreen) 46.dp else 40.dp,
+                                    tint = if (isDownloaded) NuvioPlayerAccent else Color.White,
+                                    onClick = {
+                                        onInteraction()
+                                        onDownloadClick()
+                                    },
+                                )
+                            }
                             if (isFullscreen) {
                                 NuvioPlayerActionIcon(
                                     icon = VisionIcons.AspectRatio,

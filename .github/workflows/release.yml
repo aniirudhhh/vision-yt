@@ -108,6 +108,7 @@ jobs:
 
             ### Highlights
             - Accelerated parallel chunked offline Downloads (4x 2 MB `Range` workers) with live `MB/s` speed readout
+            - Download icon directly inside player controls + clearer `LockKeyhole` / `LockKeyholeOpen` state icons
             - In-app offline Downloads (Audio only / 360p–4K) with Nuvio quality selector, live progress bar, and Library → Downloads tab
             - Sleep timer (`10m`–`60m` or `End of video`) right in the player action bar
             - SponsorBlock segment markers on the YouTube-style bottom-edge progress bar

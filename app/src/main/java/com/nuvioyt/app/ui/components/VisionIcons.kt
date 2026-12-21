@@ -23,7 +23,8 @@ import me.rerere.hugeicons.stroke.Home01
 import me.rerere.hugeicons.stroke.InformationCircle
 import me.rerere.hugeicons.stroke.Layers01
 import me.rerere.hugeicons.stroke.Library
-import me.rerere.hugeicons.stroke.Lock
+import me.rerere.hugeicons.stroke.LockKeyhole
+import me.rerere.hugeicons.stroke.LockKeyholeOpen
 import me.rerere.hugeicons.stroke.Next
 import me.rerere.hugeicons.stroke.Palette
 import me.rerere.hugeicons.stroke.Pause
@@ -35,7 +36,6 @@ import me.rerere.hugeicons.stroke.Search01
 import me.rerere.hugeicons.stroke.SearchRemove
 import me.rerere.hugeicons.stroke.Settings02
 import me.rerere.hugeicons.stroke.Share01
-import me.rerere.hugeicons.stroke.SquareUnlock02
 import me.rerere.hugeicons.stroke.Subtitle
 import me.rerere.hugeicons.stroke.ThumbsDown
 import me.rerere.hugeicons.stroke.ThumbsUp
@@ -74,8 +74,8 @@ object VisionIcons {
     val AspectRatio: ImageVector get() = HugeIcons.AspectRatio
     val Fullscreen: ImageVector get() = HugeIcons.ArrowExpand02
     val FullscreenExit: ImageVector get() = HugeIcons.ArrowShrink02
-    val Lock: ImageVector get() = HugeIcons.Lock
-    val Unlock: ImageVector get() = HugeIcons.SquareUnlock02
+    val Lock: ImageVector get() = HugeIcons.LockKeyhole
+    val Unlock: ImageVector get() = HugeIcons.LockKeyholeOpen
     val Playlist: ImageVector get() = HugeIcons.PlayList
     val Lyrics: ImageVector get() = HugeIcons.Subtitle
     val Comments: ImageVector get() = HugeIcons.BubbleChat
