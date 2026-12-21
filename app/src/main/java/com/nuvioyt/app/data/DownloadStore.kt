@@ -1,0 +1,406 @@
+package com.nuvioyt.app.data
+
+import android.content.Context
+import android.os.SystemClock
+import android.util.Log
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import okhttp3.Call
+import okhttp3.Request
+import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+
+@Serializable
+data class DownloadEntry(
+    val video: VideoItem,
+    val qualityLabel: String,
+    val height: Int,
+    val isAudioOnly: Boolean = false,
+    val codecHint: String = "",
+    val videoPath: String? = null,
+    val audioPath: String? = null,
+    val totalBytes: Long = 0L,
+    val completedAtMs: Long = 0L,
+) {
+    fun hasValidFiles(): Boolean {
+        val vOk = videoPath == null || File(videoPath).let { it.exists() && it.length() > 0L }
+        val aOk = audioPath == null || File(audioPath).let { it.exists() && it.length() > 0L }
+        return vOk && aOk && (videoPath != null || audioPath != null)
+    }
+}
+
+data class ActiveDownload(
+    val video: VideoItem,
+    val qualityLabel: String,
+    val isAudioOnly: Boolean,
+    val downloadedBytes: Long,
+    val totalBytes: Long,
+    val statusText: String = "Downloading",
+    val error: String? = null,
+) {
+    val progress: Float?
+        get() = if (totalBytes > 0L) (downloadedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f) else null
+}
+
+/**
+ * Private in-app offline downloader for VISION.
+ *
+ * - Stores videos & audio privately under `filesDir/downloads/<videoId>/` so every codec
+ *   (H.264, VP9, AV1, Opus, AAC) plays natively inside ExoPlayer with zero MediaMuxer issues.
+ * - Uses `YouTubeEngine.mediaHttpClient` (matches UA to `?c=` client, never sends YouTube cookies).
+ */
+object DownloadStore {
+    private const val TAG = "VisionDownloader"
+    private const val INDEX_FILE = "downloads.json"
+    private const val DOWNLOADS_DIR = "downloads"
+
+    private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private var rootDir: File? = null
+    private var indexFile: File? = null
+
+    private val jobs = ConcurrentHashMap<String, Job>()
+    private val activeCalls = ConcurrentHashMap<String, Call>()
+
+    private val _completed = MutableStateFlow<List<DownloadEntry>>(emptyList())
+    val completed: StateFlow<List<DownloadEntry>> = _completed.asStateFlow()
+
+    private val _active = MutableStateFlow<Map<String, ActiveDownload>>(emptyMap())
+    val active: StateFlow<Map<String, ActiveDownload>> = _active.asStateFlow()
+
+    fun init(context: Context) {
+        val ctx = context.applicationContext
+        val dir = File(ctx.filesDir, DOWNLOADS_DIR).apply { mkdirs() }
+        val idx = File(ctx.filesDir, INDEX_FILE)
+        rootDir = dir
+        indexFile = idx
+
+        scope.launch {
+            val loaded = runCatching {
+                if (idx.exists()) json.decodeFromString<List<DownloadEntry>>(idx.readText()) else emptyList()
+            }.getOrDefault(emptyList())
+            val valid = loaded.filter { it.hasValidFiles() }
+            _completed.value = valid.sortedByDescending { it.completedAtMs }
+            if (valid.size != loaded.size) {
+                persist(valid)
+            }
+            // Remove leftover partial files from interrupted sessions
+            dir.listFiles()?.forEach { sub ->
+                if (sub.isDirectory) {
+                    sub.listFiles()?.forEach { f ->
+                        if (f.name.endsWith(".part")) f.delete()
+                    }
+                }
+            }
+        }
+    }
+
+    fun getCompleted(videoId: String): DownloadEntry? =
+        _completed.value.firstOrNull { it.video.id == videoId && it.hasValidFiles() }
+
+    fun isDownloaded(videoId: String): Boolean = getCompleted(videoId) != null
+
+    fun totalDiskUsageBytes(): Long =
+        _completed.value.sumOf { it.totalBytes }
+
+    fun estimateBytes(option: QualityOption, durationSec: Long): Long {
+        if (durationSec <= 0L) return 0L
+        val vBps = option.videoDash?.bitrate?.takeIf { it > 0 } ?: when {
+            option.height >= 2160 -> 14_000_000
+            option.height >= 1440 -> 8_000_000
+            option.height >= 1080 -> 3_500_000
+            option.height >= 720 -> 1_800_000
+            option.height >= 480 -> 900_000
+            else -> 500_000
+        }
+        val aBps = if (option.audioUrl != null) {
+            option.audioDash?.bitrate?.takeIf { it > 0 } ?: 128_000
+        } else 0
+        return ((vBps.toLong() + aBps.toLong()) * durationSec) / 8L
+    }
+
+    fun estimateAudioBytes(option: QualityOption?, durationSec: Long): Long {
+        if (durationSec <= 0L) return 0L
+        val aBps = option?.audioDash?.bitrate?.takeIf { it > 0 } ?: 128_000
+        return (aBps.toLong() * durationSec) / 8L
+    }
+
+    fun startDownload(
+        video: VideoItem,
+        option: QualityOption,
+        audioOnly: Boolean,
+        durationSec: Long,
+    ) {
+        val baseDir = rootDir ?: return
+        if (jobs[video.id]?.isActive == true) return
+
+        val estTotal = if (audioOnly) {
+            estimateAudioBytes(option, durationSec)
+        } else {
+            estimateBytes(option, durationSec)
+        }
+        val qLabel = if (audioOnly) "Audio" else option.label
+
+        updateActive(
+            video.id,
+            ActiveDownload(
+                video = video,
+                qualityLabel = qLabel,
+                isAudioOnly = audioOnly,
+                downloadedBytes = 0L,
+                totalBytes = estTotal,
+                statusText = "Starting…",
+            ),
+        )
+
+        val job = scope.launch {
+            val itemDir = File(baseDir, video.id.replace(Regex("[^A-Za-z0-9_-]"), "_")).apply { mkdirs() }
+            try {
+                // Remove old entry files before replacing
+                itemDir.listFiles()?.forEach { it.delete() }
+
+                var totalSize = 0L
+                var videoFile: File? = null
+                var audioFile: File? = null
+
+                if (audioOnly) {
+                    val aUrl = option.audioUrl ?: option.videoUrl
+                    val aExt = guessExtension(option.audioDash?.mimeType, defaultExt = "m4a")
+                    val target = File(itemDir, "audio.$aExt")
+                    val actual = downloadStream(
+                        videoId = video.id,
+                        url = aUrl,
+                        target = target,
+                        baseDownloaded = 0L,
+                        overallEstimate = estTotal,
+                        statusLabel = "Downloading audio",
+                    )
+                    audioFile = target
+                    totalSize = actual
+                } else {
+                    val vExt = guessExtension(option.videoDash?.mimeType, defaultExt = "mp4")
+                    val vTarget = File(itemDir, "video.$vExt")
+                    val vBytes = downloadStream(
+                        videoId = video.id,
+                        url = option.videoUrl,
+                        target = vTarget,
+                        baseDownloaded = 0L,
+                        overallEstimate = estTotal,
+                        statusLabel = if (option.audioUrl != null) "Downloading video" else "Downloading",
+                    )
+                    videoFile = vTarget
+                    totalSize += vBytes
+
+                    if (option.audioUrl != null) {
+                        val aExt = guessExtension(option.audioDash?.mimeType, defaultExt = "m4a")
+                        val aTarget = File(itemDir, "audio.$aExt")
+                        val aBytes = downloadStream(
+                            videoId = video.id,
+                            url = option.audioUrl,
+                            target = aTarget,
+                            baseDownloaded = vBytes,
+                            overallEstimate = maxOf(estTotal, vBytes + estimateAudioBytes(option, durationSec)),
+                            statusLabel = "Downloading audio",
+                        )
+                        audioFile = aTarget
+                        totalSize += aBytes
+                    }
+                }
+
+                val entry = DownloadEntry(
+                    video = video.copy(durationSec = if (durationSec > 0L) durationSec else video.durationSec),
+                    qualityLabel = qLabel,
+                    height = if (audioOnly) 0 else option.height,
+                    isAudioOnly = audioOnly,
+                    codecHint = if (audioOnly) {
+                        if (option.audioDash?.mimeType?.contains("webm") == true) "Opus" else "AAC"
+                    } else option.codecHint,
+                    videoPath = videoFile?.absolutePath,
+                    audioPath = audioFile?.absolutePath,
+                    totalBytes = totalSize,
+                    completedAtMs = System.currentTimeMillis(),
+                )
+                val updated = listOf(entry) + _completed.value.filterNot { it.video.id == video.id }
+                _completed.value = updated
+                persist(updated)
+                removeActive(video.id)
+                Log.d(TAG, "Downloaded ${video.id} ($qLabel, ${formatBytes(totalSize)})")
+            } catch (e: CancellationException) {
+                itemDir.deleteRecursively()
+                removeActive(video.id)
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "Download failed for ${video.id}: ${e.message}")
+                itemDir.deleteRecursively()
+                updateActive(
+                    video.id,
+                    ActiveDownload(
+                        video = video,
+                        qualityLabel = qLabel,
+                        isAudioOnly = audioOnly,
+                        downloadedBytes = 0L,
+                        totalBytes = estTotal,
+                        statusText = "Failed",
+                        error = e.message ?: "Download failed",
+                    ),
+                )
+            } finally {
+                activeCalls.remove(video.id)
+                jobs.remove(video.id)
+            }
+        }
+        jobs[video.id] = job
+    }
+
+    fun cancelDownload(videoId: String) {
+        activeCalls.remove(videoId)?.cancel()
+        jobs.remove(videoId)?.cancel()
+        removeActive(videoId)
+        val dir = rootDir ?: return
+        runCatching {
+            File(dir, videoId.replace(Regex("[^A-Za-z0-9_-]"), "_")).deleteRecursively()
+        }
+    }
+
+    fun dismissFailed(videoId: String) {
+        removeActive(videoId)
+    }
+
+    fun deleteDownload(videoId: String) {
+        val next = _completed.value.filterNot { it.video.id == videoId }
+        _completed.value = next
+        scope.launch {
+            persist(next)
+            val dir = rootDir ?: return@launch
+            runCatching {
+                File(dir, videoId.replace(Regex("[^A-Za-z0-9_-]"), "_")).deleteRecursively()
+            }
+        }
+    }
+
+    private fun downloadStream(
+        videoId: String,
+        url: String,
+        target: File,
+        baseDownloaded: Long,
+        overallEstimate: Long,
+        statusLabel: String,
+    ): Long {
+        val temp = File(target.parentFile, "${target.name}.part")
+        temp.delete()
+
+        val req = Request.Builder()
+            .url(url)
+            .header("Accept-Encoding", "identity")
+            .build()
+
+        val call = YouTubeEngine.mediaHttpClient.newCall(req)
+        activeCalls[videoId] = call
+
+        call.execute().use { resp ->
+            if (!resp.isSuccessful) {
+                throw IOException("HTTP ${resp.code}")
+            }
+            val body = resp.body
+            val partLen = body.contentLength().takeIf { it > 0L } ?: 0L
+            val combinedTotal = if (partLen > 0L) maxOf(overallEstimate, baseDownloaded + partLen) else overallEstimate
+            val buffer = ByteArray(32 * 1024)
+            var readTotal = 0L
+            var lastEmit = 0L
+
+            body.byteStream().use { input ->
+                FileOutputStream(temp).use { output ->
+                    while (true) {
+                        if (jobs[videoId]?.isActive == false) {
+                            throw CancellationException("Canceled")
+                        }
+                        val n = input.read(buffer)
+                        if (n == -1) break
+                        output.write(buffer, 0, n)
+                        readTotal += n
+                        val now = SystemClock.elapsedRealtime()
+                        if (now - lastEmit >= 120L) {
+                            lastEmit = now
+                            _active.value[videoId]?.let { cur ->
+                                updateActive(
+                                    videoId,
+                                    cur.copy(
+                                        downloadedBytes = baseDownloaded + readTotal,
+                                        totalBytes = combinedTotal,
+                                        statusText = statusLabel,
+                                        error = null,
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                    output.flush()
+                }
+            }
+
+            if (readTotal <= 0L) {
+                temp.delete()
+                throw IOException("Empty stream")
+            }
+            if (target.exists()) target.delete()
+            if (!temp.renameTo(target)) {
+                temp.copyTo(target, overwrite = true)
+                temp.delete()
+            }
+            return readTotal
+        }
+    }
+
+    private fun updateActive(videoId: String, item: ActiveDownload) {
+        val next = _active.value.toMutableMap()
+        next[videoId] = item
+        _active.value = next
+    }
+
+    private fun removeActive(videoId: String) {
+        if (videoId !in _active.value) return
+        val next = _active.value.toMutableMap()
+        next.remove(videoId)
+        _active.value = next
+    }
+
+    private fun persist(list: List<DownloadEntry>) {
+        val idx = indexFile ?: return
+        runCatching { idx.writeText(json.encodeToString(list)) }
+    }
+
+    private fun guessExtension(mime: String?, defaultExt: String): String = when {
+        mime == null -> defaultExt
+        mime.contains("webm", ignoreCase = true) -> "webm"
+        mime.contains("audio/mp4", ignoreCase = true) -> "m4a"
+        mime.contains("video/mp4", ignoreCase = true) -> "mp4"
+        else -> defaultExt
+    }
+
+    fun formatBytes(bytes: Long): String {
+        if (bytes <= 0L) return "—"
+        val kb = bytes / 1024.0
+        val mb = kb / 1024.0
+        val gb = mb / 1024.0
+        return when {
+            gb >= 1.0 -> String.format(Locale.US, "%.2f GB", gb)
+            mb >= 1.0 -> String.format(Locale.US, "%.1f MB", mb)
+            else -> String.format(Locale.US, "%.0f KB", kb)
+        }
+    }
+}

@@ -19,6 +19,7 @@ import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.common.Tracks
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
@@ -30,6 +31,7 @@ import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import com.nuvioyt.app.data.AppSettingsStore
+import com.nuvioyt.app.data.DownloadStore
 import com.nuvioyt.app.data.QualityOption
 import com.nuvioyt.app.data.SponsorBlockClient
 import com.nuvioyt.app.data.SponsorSegment
@@ -952,6 +954,85 @@ class PlayerHost(
         onLibraryChanged()
         PlayerBridge.isVideoActive = true
         syncSnapshot()
+
+        // Prefer private offline download when present (zero network, instant playback!)
+        val offline = DownloadStore.getCompleted(item.id)
+        if (offline != null && offline.hasValidFiles()) {
+            val durSec = offline.video.durationSec.takeIf { it > 0L } ?: item.durationSec
+            val syntheticBundle = StreamBundle(
+                videoId = item.id,
+                title = offline.video.title,
+                author = offline.video.author,
+                thumbnail = offline.video.thumbnail,
+                views = offline.video.views,
+                durationSec = durSec,
+                description = "Playing offline from local VISION storage (${offline.qualityLabel} · ${DownloadStore.formatBytes(offline.totalBytes)}).",
+                isLive = false,
+                hlsUrl = null,
+                qualities = emptyList(),
+                related = emptyList(),
+                uploaderUrl = offline.video.uploaderUrl,
+                uploaderAvatar = offline.video.uploaderAvatar,
+                sourceClient = "OFFLINE",
+            )
+            bundle = syntheticBundle
+            selectedQuality = QualityOption(
+                label = offline.qualityLabel,
+                height = offline.height,
+                videoUrl = offline.videoPath ?: offline.audioPath.orEmpty(),
+                audioUrl = if (offline.videoPath != null) offline.audioPath else null,
+                isAdaptive = offline.videoPath != null && offline.audioPath != null,
+                codecHint = offline.codecHint,
+            )
+            isLoadingStream = false
+            isVideoTransitioning = false
+            durationMs = durSec * 1000L
+
+            val meta = MediaMetadata.Builder()
+                .setTitle(offline.video.title)
+                .setArtist(offline.video.author)
+                .setDisplayTitle(offline.video.title)
+                .setSubtitle(offline.video.author)
+                .setArtworkUri(Uri.parse(offline.video.thumbnail))
+                .build()
+            PlayerBridge.notifyMetadataUpdated(meta)
+            fetchArtworkForNotification(item.id, offline.video.title, offline.video.author, offline.video.thumbnail)
+
+            val localFactory = DefaultDataSource.Factory(context)
+            val localSource = when {
+                offline.videoPath != null && offline.audioPath != null -> {
+                    val vUri = Uri.fromFile(java.io.File(offline.videoPath))
+                    val aUri = Uri.fromFile(java.io.File(offline.audioPath))
+                    val vSrc = ProgressiveMediaSource.Factory(localFactory)
+                        .createMediaSource(MediaItem.Builder().setUri(vUri).setMediaMetadata(meta).build())
+                    val aSrc = ProgressiveMediaSource.Factory(localFactory)
+                        .createMediaSource(MediaItem.fromUri(aUri))
+                    MergingMediaSource(true, true, vSrc, aSrc)
+                }
+                else -> {
+                    val path = offline.videoPath ?: offline.audioPath!!
+                    val uri = Uri.fromFile(java.io.File(path))
+                    ProgressiveMediaSource.Factory(localFactory)
+                        .createMediaSource(MediaItem.Builder().setUri(uri).setMediaMetadata(meta).build())
+                }
+            }
+
+            val saved = TasteStore.getSavedPosition(item.id)
+            val durMs = durSec * 1000L
+            val resumeMs = if (saved >= 5_000L && durMs > 0L && saved < durMs - 10_000L) saved else 0L
+            lastSavedPosMs = resumeMs
+
+            PlayerBridge.ensureServiceStarted(context)
+            syncSnapshot()
+            exoPlayer.stop()
+            exoPlayer.setMediaSource(localSource)
+            exoPlayer.prepare()
+            if (resumeMs > 0L) exoPlayer.seekTo(resumeMs)
+            exoPlayer.volume = 1f
+            exoPlayer.playbackParameters = PlaybackParameters(playbackSpeed)
+            exoPlayer.playWhenReady = true
+            return
+        }
 
         if (!item.isLive && AppSettingsStore.current.sponsorBlockEnabled) {
             sponsorJob = scope.launch {

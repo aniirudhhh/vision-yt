@@ -130,6 +130,7 @@ import coil3.compose.AsyncImage
 import com.nuvioyt.app.R
 import com.nuvioyt.app.data.AppSettingsStore
 import com.nuvioyt.app.data.ChannelNavRequest
+import com.nuvioyt.app.data.DownloadStore
 import com.nuvioyt.app.data.LyricsClient
 import com.nuvioyt.app.data.LyricsResult
 import com.nuvioyt.app.data.RelatedChip
@@ -143,6 +144,7 @@ import com.nuvioyt.app.data.formatSubscribers
 import com.nuvioyt.app.data.formatViews
 import com.nuvioyt.app.player.PlayerHost
 import com.nuvioyt.app.ui.components.ConfettiBurst
+import com.nuvioyt.app.ui.components.DownloadQualitySheet
 import com.nuvioyt.app.ui.components.VideoFeedCard
 import com.nuvioyt.app.ui.nuvio.components.NuvioFloatingBottomSheet
 import com.nuvioyt.app.ui.nuvio.components.NuvioSheetActionRow
@@ -276,6 +278,9 @@ fun PlayerScreen(
     var showQueueSheet by remember { mutableStateOf(false) }
     var showCommentsSheet by remember { mutableStateOf(false) }
     var showSleepTimerSheet by remember { mutableStateOf(false) }
+    var showDownloadSheet by remember { mutableStateOf(false) }
+    val completedDownloads by DownloadStore.completed.collectAsState()
+    val activeDownloads by DownloadStore.active.collectAsState()
     var showDescriptionSheet by remember { mutableStateOf(false) }
     var likeBurstKey by remember(currentItem.id) { mutableIntStateOf(0) }
     var subBurstKey by remember(currentItem.id) { mutableIntStateOf(0) }
@@ -1012,6 +1017,22 @@ fun PlayerScreen(
                                     active = host.sleepTimerRemainingSec != 0,
                                     onClick = { showSleepTimerSheet = true },
                                 )
+                                if (host.bundle?.isLive != true) {
+                                    val isDownloaded = completedDownloads.any { it.video.id == currentItem.id }
+                                    val activeDl = activeDownloads[currentItem.id]
+                                    val dlLabel = when {
+                                        activeDl != null && activeDl.error == null ->
+                                            activeDl.progress?.let { "${(it * 100f).toInt()}%" } ?: "…"
+                                        isDownloaded -> "Saved"
+                                        else -> "Download"
+                                    }
+                                    PlayerSquirclePill(
+                                        icon = if (isDownloaded) VisionIcons.Check else VisionIcons.Download,
+                                        label = dlLabel,
+                                        active = isDownloaded || activeDl != null,
+                                        onClick = { showDownloadSheet = true },
+                                    )
+                                }
                             }
 
                             // 3. Clickable channel row + inline Subscribe pill
@@ -1733,6 +1754,14 @@ fun PlayerScreen(
             isLoading = host.isLoadingStream && host.bundle == null,
             onDismiss = { showDescriptionSheet = false },
             onSeek = { targetMs -> host.seekTo(targetMs) },
+        )
+    }
+
+    if (showDownloadSheet) {
+        DownloadQualitySheet(
+            video = currentItem,
+            bundle = host.bundle,
+            onDismiss = { showDownloadSheet = false },
         )
     }
 
