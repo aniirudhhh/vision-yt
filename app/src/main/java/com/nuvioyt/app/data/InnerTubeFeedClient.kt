@@ -562,14 +562,26 @@ object InnerTubeFeedClient {
         }
     }
 
+    private fun isMembersOnlyText(raw: String): Boolean {
+        if (raw.isBlank()) return false
+        return raw.contains("BADGE_STYLE_TYPE_MEMBERS_ONLY", ignoreCase = true) ||
+            raw.contains("SPONSORSHIP_STAR", ignoreCase = true) ||
+            raw.contains("MEMBERS_ONLY", ignoreCase = true) ||
+            raw.contains("Members only", ignoreCase = true) ||
+            raw.contains("Members-only", ignoreCase = true) ||
+            raw.contains("Members first", ignoreCase = true)
+    }
+
     private fun parseVideoRenderer(vr: JsonObject): VideoItem? {
         val id = vr["videoId"]?.jsonPrimitive?.contentOrNull?.takeIf { it.length == 11 } ?: return null
         val title = readText(vr["title"]).ifBlank { return null }
         val author = readText(vr["ownerText"]).ifBlank { readText(vr["longBylineText"]) }.ifBlank { readText(vr["shortBylineText"]) }
         val lengthText = readText(vr["lengthText"])
         val badges = vr["badges"]?.toString().orEmpty()
+        val overlays = vr["thumbnailOverlays"]?.toString().orEmpty()
+        if (isMembersOnlyText(badges) || isMembersOnlyText(overlays)) return null
         val isLive = badges.contains("LIVE_NOW") ||
-            vr["thumbnailOverlays"]?.toString().orEmpty().contains("\"LIVE\"") ||
+            overlays.contains("\"LIVE\"") ||
             lengthText.equals("LIVE", ignoreCase = true)
         if (isLive) return null
         val durationSec = parseDuration(lengthText)
@@ -638,6 +650,9 @@ object InnerTubeFeedClient {
         }
         val imageObj = lockup["contentImage"]?.jsonObject
             ?.get("thumbnailViewModel")?.jsonObject
+        val metaRaw = meta["metadata"]?.toString().orEmpty()
+        val overlaysRaw = imageObj?.get("overlays")?.toString().orEmpty()
+        if (isMembersOnlyText(metaRaw) || isMembersOnlyText(overlaysRaw)) return null
         val thumb = imageObj?.get("image")?.jsonObject?.get("sources")?.jsonArray
             ?.lastOrNull()?.jsonObject?.get("url")?.jsonPrimitive?.contentOrNull
             ?: "https://i.ytimg.com/vi/$id/hqdefault.jpg"
