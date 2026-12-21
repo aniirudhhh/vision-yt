@@ -38,17 +38,26 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
 const val YT_USER_AGENT =
-    "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:135.0) Gecko/20100101 Firefox/135.0"
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0"
+private const val YT_MWEB_USER_AGENT =
+    "Mozilla/5.0 (iPad; CPU OS 16_7_10 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.6 Mobile/15E148 Safari/604.1,gzip(gfe)"
 private const val YT_ANDROID_USER_AGENT =
-    "com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip"
+    "com.google.android.youtube/21.03.38 (Linux; U; Android 14) gzip"
 private const val YT_IOS_USER_AGENT =
-    "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
+    "com.google.ios.youtube/21.03.1 (iPhone16,2; U; CPU iOS 18_2 like Mac OS X;)"
 private const val YT_ANDROID_VR_USER_AGENT =
-    "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
+    "com.google.android.apps.youtube.vr.oculus/1.61.48 (Linux; U; Android 12; en_US; Oculus Quest 3; Build/SQ3A.220605.009.A1; Cronet/132.0.6808.3)"
 private const val YT_VISIONOS_USER_AGENT =
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
-private const val YT_TV_USER_AGENT =
-    "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version"
+private const val YT_TV_EMBED_USER_AGENT =
+    "Mozilla/5.0 (PlayStation; PlayStation 4/12.02) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.4 Safari/605.1.15"
+private const val YT_TV_SIMPLY_USER_AGENT =
+    "Mozilla/5.0 (PS4; Leanback Shell) Gecko/20100101 Firefox/65.0 LeanbackShell/01.00.01.75 Sony PS4/ (PS4, , no, CH)"
+
+private val WEB_FAMILY_MEDIA_CLIENTS = setOf(
+    "WEB", "MWEB", "WEB_REMIX", "WEB_CREATOR", "WEB_EMBEDDED_PLAYER",
+    "TVHTML5", "TVHTML5_SIMPLY_EMBEDDED_PLAYER", "TVHTML5_SIMPLY",
+)
 
 private class OkHttpDownloader(private val client: OkHttpClient) : Downloader() {
     @Throws(IOException::class, ReCaptchaException::class)
@@ -92,8 +101,10 @@ object YouTubeEngine {
 
     /**
      * Dedicated ExoPlayer media client for googlevideo.com chunk requests.
-     * Matches User-Agent & Origin/Referer to each signed URL's `?c=` client parameter
-     * (prevents mid-playback & seek HTTP 403 across VISIONOS/ANDROID_VR/ANDROID/IOS/TV/WEB URLs).
+     * Exact parity with Flow's GoogleVideoRequestPolicy:
+     * - `Accept-Encoding: identity` keeps byte-range math exact on GVS
+     * - Browser CORS headers (`Origin`, `Referer`, `Sec-Fetch-*`) sent ONLY on web-family URLs
+     * - Exact client-matched User-Agent for each signed URL's `?c=` parameter
      */
     val mediaHttpClient: OkHttpClient = httpClient.newBuilder()
         .connectTimeout(10, TimeUnit.SECONDS)
@@ -108,7 +119,9 @@ object YouTubeEngine {
                 clientParam.startsWith("ANDROID") -> YT_ANDROID_USER_AGENT
                 clientParam.startsWith("IOS") -> YT_IOS_USER_AGENT
                 clientParam.startsWith("VISIONOS") -> YT_VISIONOS_USER_AGENT
-                clientParam.startsWith("TV") -> YT_TV_USER_AGENT
+                clientParam == "TVHTML5_SIMPLY" -> YT_TV_SIMPLY_USER_AGENT
+                clientParam.startsWith("TV") -> YT_TV_EMBED_USER_AGENT
+                clientParam == "MWEB" -> YT_MWEB_USER_AGENT
                 else -> YT_USER_AGENT
             }
             val builder = req.newBuilder()
@@ -116,13 +129,20 @@ object YouTubeEngine {
                 .header("Accept", "*/*")
                 .header("Accept-Language", "en-US,en;q=0.9")
             if (url.host.endsWith("googlevideo.com")) {
-                val isWeb = clientParam.isEmpty() || clientParam.startsWith("WEB") || clientParam.startsWith("MWEB")
-                if (isWeb) {
+                builder.header("Accept-Encoding", "identity")
+                val isWebFamily = clientParam.isEmpty() || clientParam in WEB_FAMILY_MEDIA_CLIENTS
+                if (isWebFamily) {
                     builder.header("Origin", "https://www.youtube.com")
                     builder.header("Referer", "https://www.youtube.com/")
+                    builder.header("Sec-Fetch-Dest", "empty")
+                    builder.header("Sec-Fetch-Mode", "cors")
+                    builder.header("Sec-Fetch-Site", "cross-site")
                 } else {
                     builder.removeHeader("Origin")
                     builder.removeHeader("Referer")
+                    builder.removeHeader("Sec-Fetch-Dest")
+                    builder.removeHeader("Sec-Fetch-Mode")
+                    builder.removeHeader("Sec-Fetch-Site")
                 }
             }
             chain.proceed(builder.build())
@@ -372,10 +392,11 @@ object YouTubeEngine {
         val hasCookies = YouTubeCookieStore.isConnected.value &&
             YouTubeCookieStore.cookieHeader().isNotBlank()
         val allClients = buildList {
-            add(ClientSpec("ANDROID_VR", "1.60.19", YT_ANDROID_VR_USER_AGENT, "28", useCookies = false))
-            add(ClientSpec("IOS", "20.10.4", YT_IOS_USER_AGENT, "5", useCookies = false))
-            add(ClientSpec("ANDROID", "20.10.38", YT_ANDROID_USER_AGENT, "3", useCookies = false))
-            add(ClientSpec("TVHTML5_SIMPLY_EMBEDDED_PLAYER", "2.0", YT_TV_USER_AGENT, "85", useCookies = hasCookies, embed = true))
+            add(ClientSpec("ANDROID_VR", "1.61.48", YT_ANDROID_VR_USER_AGENT, "28", useCookies = false))
+            add(ClientSpec("IOS", "21.03.1", YT_IOS_USER_AGENT, "5", useCookies = false))
+            add(ClientSpec("ANDROID", "21.03.38", YT_ANDROID_USER_AGENT, "3", useCookies = false))
+            add(ClientSpec("TVHTML5_SIMPLY", "1.1", YT_TV_SIMPLY_USER_AGENT, "75", useCookies = false))
+            add(ClientSpec("TVHTML5_SIMPLY_EMBEDDED_PLAYER", "2.0", YT_TV_EMBED_USER_AGENT, "85", useCookies = hasCookies, embed = true))
             add(ClientSpec("WEB_EMBEDDED_PLAYER", "1.20250214.01.00", YT_USER_AGENT, "56", useCookies = hasCookies, embed = true))
         }
         val clients = allClients.filterNot { spec ->
@@ -398,8 +419,21 @@ object YouTubeEngine {
                                 put("deviceMake", "Oculus")
                                 put("deviceModel", "Quest 3")
                                 put("osName", "Android")
-                                put("osVersion", "12L")
+                                put("osVersion", "12")
                                 put("androidSdkVersion", 32)
+                            } else if (spec.name == "ANDROID") {
+                                put("deviceMake", "Google")
+                                put("deviceModel", "Pixel 6 Pro")
+                                put("osName", "Android")
+                                put("osVersion", "14")
+                                put("androidSdkVersion", 34)
+                            } else if (spec.name == "IOS") {
+                                put("osVersion", "18.2.22C152")
+                            } else if (spec.name == "TVHTML5_SIMPLY") {
+                                put("platform", "GAME_CONSOLE")
+                                put("osName", "PlayStation 4")
+                                put("deviceMake", "Sony")
+                                put("deviceModel", "PS4")
                             }
                         })
                         if (spec.embed) {
