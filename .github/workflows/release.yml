@@ -107,6 +107,8 @@ jobs:
             > **OnePlus / OxygenOS tip:** If scrolling feels capped at 60 Hz, check **Settings → Display & brightness → Screen refresh rate → App-specific refresh rate → VISION → 120 Hz**.
 
             ### Highlights
+            - Sleep timer (`10m`–`60m` or `End of video`) right in the player action bar
+            - SponsorBlock segment markers on the YouTube-style bottom-edge progress bar
             - SponsorBlock auto-skip (privacy-preserving SHA-256 prefix lookup) with floating Undo pill
             - Fixed playback persisting after clearing from Recents + seamless session restore if Activity recreates
             - In-app GitHub Releases updater with SHA-256 verification and Settings check

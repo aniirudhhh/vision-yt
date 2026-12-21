@@ -275,6 +275,7 @@ fun PlayerScreen(
     var showSpeedSheet by remember { mutableStateOf(false) }
     var showQueueSheet by remember { mutableStateOf(false) }
     var showCommentsSheet by remember { mutableStateOf(false) }
+    var showSleepTimerSheet by remember { mutableStateOf(false) }
     var showDescriptionSheet by remember { mutableStateOf(false) }
     var likeBurstKey by remember(currentItem.id) { mutableIntStateOf(0) }
     var subBurstKey by remember(currentItem.id) { mutableIntStateOf(0) }
@@ -1005,6 +1006,12 @@ fun PlayerScreen(
                                         },
                                     )
                                 }
+                                PlayerSquirclePill(
+                                    icon = VisionIcons.History,
+                                    label = host.sleepTimerLabel,
+                                    active = host.sleepTimerRemainingSec != 0,
+                                    onClick = { showSleepTimerSheet = true },
+                                )
                             }
 
                             // 3. Clickable channel row + inline Subscribe pill
@@ -1688,6 +1695,7 @@ fun PlayerScreen(
                     positionProvider = { scrubPosMs ?: host.positionMs },
                     durationMs = host.durationMs,
                     bufferedProvider = { host.bufferedMs },
+                    sponsorSegments = if (appSettings.sponsorBlockEnabled) host.sponsorSegments else emptyList(),
                     controlsVisible = controlsVisible,
                     interactive = !isLocked,
                     accentColor = palette.accent,
@@ -1726,6 +1734,61 @@ fun PlayerScreen(
             onDismiss = { showDescriptionSheet = false },
             onSeek = { targetMs -> host.seekTo(targetMs) },
         )
+    }
+
+    if (showSleepTimerSheet) {
+        val timerOptions = listOf(
+            0 to "Off",
+            10 to "10 minutes",
+            15 to "15 minutes",
+            30 to "30 minutes",
+            45 to "45 minutes",
+            60 to "60 minutes",
+            -1 to "End of video",
+        )
+        NuvioFloatingBottomSheet(
+            onDismissRequest = { showSleepTimerSheet = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 8.dp, bottom = 14.dp),
+            ) {
+                Text(
+                    text = "Sleep timer",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = palette.textPrimary,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+                )
+                timerOptions.forEach { (mins, label) ->
+                    val isSelected = when (mins) {
+                        0 -> host.sleepTimerRemainingSec == 0
+                        -1 -> host.sleepTimerRemainingSec == -1
+                        else -> host.sleepTimerRemainingSec > 0 &&
+                            ((host.sleepTimerRemainingSec + 59) / 60) == mins
+                    }
+                    NuvioSheetActionRow(
+                        title = label,
+                        selected = isSelected,
+                        onClick = {
+                            host.setSleepTimerMinutes(mins)
+                            showSleepTimerSheet = false
+                        },
+                        trailingContent = if (isSelected) {
+                            {
+                                Icon(
+                                    imageVector = VisionIcons.Check,
+                                    contentDescription = null,
+                                    tint = palette.accent,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        } else null,
+                    )
+                }
+            }
+        }
     }
 
     if (showCommentsSheet) {
@@ -2038,6 +2101,7 @@ private fun YouTubeEdgeProgressBar(
     positionProvider: () -> Long,
     durationMs: Long,
     bufferedProvider: () -> Long,
+    sponsorSegments: List<com.nuvioyt.app.data.SponsorSegment>,
     controlsVisible: Boolean,
     interactive: Boolean,
     accentColor: Color,
@@ -2147,6 +2211,28 @@ private fun YouTubeEdgeProgressBar(
                 .height(trackHeight)
                 .background(accentColor),
         )
+        // SponsorBlock segment markers on the timeline
+        if (durationMs > 0L && sponsorSegments.isNotEmpty()) {
+            sponsorSegments.forEach { seg ->
+                val startFrac = (seg.startMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+                val endFrac = (seg.endMs.toFloat() / durationMs.toFloat()).coerceIn(startFrac, 1f)
+                val widthFrac = (endFrac - startFrac).coerceAtLeast(0.008f)
+                val markerColor = when (seg.category) {
+                    "sponsor" -> Color(0xFF00D400)
+                    "selfpromo" -> Color(0xFFFFFF00)
+                    "intro", "outro" -> Color(0xFF00FFFF)
+                    "interaction" -> Color(0xFFCC00FF)
+                    else -> Color(0xFFFF9900)
+                }
+                Box(
+                    modifier = Modifier
+                        .offset(x = barWidth * startFrac)
+                        .width((barWidth * widthFrac).coerceAtLeast(3.dp))
+                        .height(trackHeight)
+                        .background(markerColor.copy(alpha = 0.85f)),
+                )
+            }
+        }
         // Circular thumb centered vertically right on the track seam
         if (thumbSize > 0.dp) {
             val thumbOffset = (barWidth * progressFrac - thumbSize / 2f).coerceIn(0.dp, (barWidth - thumbSize).coerceAtLeast(0.dp))

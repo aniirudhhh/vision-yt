@@ -168,6 +168,18 @@ class PlayerHost(
         private set
     var sponsorNotice by mutableStateOf<SponsorNotice?>(null)
         private set
+    // 0 = off, >0 = seconds remaining, -1 = pause at end of current video
+    var sleepTimerRemainingSec by mutableIntStateOf(0)
+        private set
+    private var sleepTimerJob: Job? = null
+
+    val sleepTimerLabel: String
+        get() = when {
+            sleepTimerRemainingSec == -1 -> "End"
+            sleepTimerRemainingSec >= 60 -> "${(sleepTimerRemainingSec + 59) / 60}m"
+            sleepTimerRemainingSec > 0 -> "${sleepTimerRemainingSec}s"
+            else -> "Timer"
+        }
 
     private var fallbackStage by mutableIntStateOf(0)
     private var refreshAttempts by mutableIntStateOf(0)
@@ -304,11 +316,15 @@ class PlayerHost(
             } else if (playbackState == Player.STATE_ENDED || playbackState == Player.STATE_IDLE) {
                 stallWatchdogJob?.cancel()
             }
-            if (playbackState == Player.STATE_ENDED &&
-                AppSettingsStore.current.autoplayRadio &&
-                currentIndex + 1 < queue.size
-            ) {
-                playAt(currentIndex + 1)
+            if (playbackState == Player.STATE_ENDED) {
+                if (sleepTimerRemainingSec == -1) {
+                    sleepTimerRemainingSec = 0
+                    exoPlayer.pause()
+                    return
+                }
+                if (AppSettingsStore.current.autoplayRadio && currentIndex + 1 < queue.size) {
+                    playAt(currentIndex + 1)
+                }
             }
         }
     }
@@ -686,6 +702,27 @@ class PlayerHost(
         }
     }
 
+    fun setSleepTimerMinutes(minutes: Int) {
+        sleepTimerJob?.cancel()
+        when {
+            minutes == 0 -> sleepTimerRemainingSec = 0
+            minutes < 0 -> sleepTimerRemainingSec = -1
+            else -> {
+                sleepTimerRemainingSec = minutes * 60
+                sleepTimerJob = scope.launch {
+                    while (sleepTimerRemainingSec > 0) {
+                        delay(1_000L)
+                        sleepTimerRemainingSec--
+                    }
+                    if (exoPlayer.isPlaying) {
+                        currentItem?.let { TasteStore.recordPosition(it.id, exoPlayer.currentPosition, durationMs) }
+                        exoPlayer.pause()
+                    }
+                }
+            }
+        }
+    }
+
     fun undoSponsorSkip() {
         val notice = sponsorNotice ?: return
         sponsorNoticeJob?.cancel()
@@ -706,6 +743,8 @@ class PlayerHost(
         artworkJob?.cancel()
         sponsorJob?.cancel()
         sponsorNoticeJob?.cancel()
+        sleepTimerJob?.cancel()
+        sleepTimerRemainingSec = 0
         sponsorSegments = emptyList()
         sponsorNotice = null
         skippedSponsorUuids.clear()
@@ -739,6 +778,7 @@ class PlayerHost(
         artworkJob?.cancel()
         sponsorJob?.cancel()
         sponsorNoticeJob?.cancel()
+        sleepTimerJob?.cancel()
         exoPlayer.removeListener(playerListener)
     }
 
@@ -885,6 +925,8 @@ class PlayerHost(
         artworkJob?.cancel()
         sponsorJob?.cancel()
         sponsorNoticeJob?.cancel()
+        sleepTimerJob?.cancel()
+        sleepTimerRemainingSec = 0
         sponsorSegments = emptyList()
         sponsorNotice = null
         skippedSponsorUuids.clear()
