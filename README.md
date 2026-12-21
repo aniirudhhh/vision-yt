@@ -180,6 +180,6 @@ Recommendations inspired by [Flow Android Client](https://github.com/Flow-Tube/F
 <br />
 
 <div align="center">
-  <sub>Source available for personal use. License file not yet added.</sub><br />
+  <sub>Licensed under <a href="LICENSE">GNU GPL v3.0</a>.</sub><br />
   <sub>VISION is not affiliated with, endorsed by, or connected to YouTube or Google.</sub>
 </div>
