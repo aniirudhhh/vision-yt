@@ -53,6 +53,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -60,7 +61,9 @@ import com.nuvioyt.app.BuildConfig
 import com.nuvioyt.app.data.AccentPreset
 import com.nuvioyt.app.data.AppSettings
 import com.nuvioyt.app.data.AppSettingsStore
+import com.nuvioyt.app.data.AppUpdater
 import com.nuvioyt.app.data.TasteStore
+import com.nuvioyt.app.data.UpdateState
 import com.nuvioyt.app.data.YouTubeCookieStore
 import com.nuvioyt.app.data.YouTubeEngine
 import com.nuvioyt.app.ui.components.VisionWordmark
@@ -235,6 +238,7 @@ private fun SettingsRootList(
     onOpen: (SettingsRoute) -> Unit,
 ) {
     val palette = MaterialTheme.nuvioPalette
+    val availableUpdate by AppUpdater.availableRelease.collectAsState()
     LazyColumn(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 36.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -291,8 +295,9 @@ private fun SettingsRootList(
                 SettingsDivider()
                 SettingsNavRow(
                     title = "About",
-                    description = "Version ${BuildConfig.VERSION_NAME} and playback engine",
-                    icon = VisionIcons.Info,
+                    description = availableUpdate?.let { "Update v${it.version} available · Tap to view" }
+                        ?: "Version ${BuildConfig.VERSION_NAME} and updates",
+                    icon = if (availableUpdate != null) VisionIcons.Download else VisionIcons.Info,
                     onClick = { onOpen(SettingsRoute.About) },
                 )
             }
@@ -843,6 +848,9 @@ private fun DataSubPage(
 @Composable
 private fun AboutSubPage() {
     val palette = MaterialTheme.nuvioPalette
+    val context = LocalContext.current
+    val updateState by AppUpdater.state.collectAsState()
+    val availableUpdate by AppUpdater.availableRelease.collectAsState()
     LazyColumn(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 36.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -862,6 +870,57 @@ private fun AboutSubPage() {
                         color = palette.textMuted,
                     )
                 }
+            }
+        }
+
+        item {
+            SettingsSectionLabel("Updates")
+            Spacer(Modifier.height(8.dp))
+            SettingsCard {
+                val (updateTitle, updateDesc) = when (val s = updateState) {
+                    UpdateState.Checking -> "Checking for updates..." to "Contacting GitHub Releases"
+                    is UpdateState.Downloading -> "Downloading v${s.release.version}" to "Tap to view progress"
+                    is UpdateState.Verifying -> "Verifying v${s.release.version}" to "Checking file signature"
+                    is UpdateState.ReadyToInstall -> "Install v${s.release.version}" to "Update downloaded and ready"
+                    is UpdateState.Available -> "Update to v${s.release.version}" to "New release available on GitHub"
+                    is UpdateState.UpToDate -> "Check for updates" to "You're on the latest version"
+                    is UpdateState.Error -> "Check for updates" to s.message
+                    UpdateState.Idle -> {
+                        val avail = availableUpdate
+                        if (avail != null) {
+                            "Update to v${avail.version}" to "New release available on GitHub"
+                        } else {
+                            "Check for updates" to "Pull latest release from GitHub"
+                        }
+                    }
+                }
+                SettingsNavRow(
+                    title = updateTitle,
+                    description = updateDesc,
+                    icon = VisionIcons.Download,
+                    onClick = {
+                        when (updateState) {
+                            is UpdateState.Downloading,
+                            is UpdateState.Verifying,
+                            is UpdateState.ReadyToInstall,
+                            is UpdateState.Available,
+                            -> AppUpdater.showSheet()
+                            else -> AppUpdater.checkForUpdates(manual = true)
+                        }
+                    },
+                )
+                SettingsDivider()
+                SettingsNavRow(
+                    title = "GitHub releases",
+                    description = "Browse APKs including unminified builds",
+                    icon = VisionIcons.ExternalLink,
+                    onClick = {
+                        AppUpdater.openReleaseInBrowser(
+                            context,
+                            "https://github.com/aniirudhhh/vision-yt/releases",
+                        )
+                    },
+                )
             }
         }
 

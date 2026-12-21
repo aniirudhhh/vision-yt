@@ -7,12 +7,14 @@ import me.rerere.hugeicons.stroke.ArrowExpand02
 import me.rerere.hugeicons.stroke.ArrowLeft01
 import me.rerere.hugeicons.stroke.ArrowRight01
 import me.rerere.hugeicons.stroke.ArrowShrink02
+import me.rerere.hugeicons.stroke.ArrowUpRight01
 import me.rerere.hugeicons.stroke.AspectRatio
 import me.rerere.hugeicons.stroke.BubbleChat
 import me.rerere.hugeicons.stroke.Cancel01
 import me.rerere.hugeicons.stroke.Clock01
 import me.rerere.hugeicons.stroke.DashboardSpeed01
 import me.rerere.hugeicons.stroke.Database01
+import me.rerere.hugeicons.stroke.Download01
 import me.rerere.hugeicons.stroke.Favourite
 import me.rerere.hugeicons.stroke.GoBackward10Sec
 import me.rerere.hugeicons.stroke.GoForward10Sec
@@ -90,4 +92,6 @@ object VisionIcons {
     val Info: ImageVector get() = HugeIcons.InformationCircle
     val History: ImageVector get() = HugeIcons.Clock01
     val SearchOff: ImageVector get() = HugeIcons.SearchRemove
+    val Download: ImageVector get() = HugeIcons.Download01
+    val ExternalLink: ImageVector get() = HugeIcons.ArrowUpRight01
 }

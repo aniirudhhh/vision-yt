@@ -62,11 +62,13 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.nuvioyt.app.data.AppSettingsStore
+import com.nuvioyt.app.data.AppUpdater
 import com.nuvioyt.app.data.ChannelNavRequest
 import com.nuvioyt.app.data.TasteStore
 import com.nuvioyt.app.data.YouTubeCookieStore
 import com.nuvioyt.app.player.PlayerBridge
 import com.nuvioyt.app.player.PlayerHost
+import com.nuvioyt.app.ui.components.UpdateBottomSheet
 import com.nuvioyt.app.ui.components.VisionIcons
 import com.nuvioyt.app.ui.nuvio.components.NuvioFloatingBottomSheet
 import com.nuvioyt.app.ui.nuvio.components.NuvioSheetActionRow
@@ -176,7 +178,11 @@ private fun NuvioYTAppRoot(isInPip: Boolean) {
         }
     }
 
-    LaunchedEffect(Unit) { loadFeeds() }
+    LaunchedEffect(Unit) {
+        loadFeeds()
+        delay(2500L)
+        AppUpdater.checkForUpdates(manual = false)
+    }
 
     // Request Android 13+ notification permission once so Control Panel, Lock Screen,
     // and Samsung One UI Now Bar playback controls work out of the box.
@@ -495,6 +501,10 @@ private fun NuvioYTAppRoot(isInPip: Boolean) {
                 onSubscriptionsChanged = { subscriptionsVersion++ },
                 onExpandFractionChanged = { playerExpandState.floatValue = it },
             )
+        }
+
+        if (!isInPip) {
+            UpdateBottomSheet()
         }
     }
 }

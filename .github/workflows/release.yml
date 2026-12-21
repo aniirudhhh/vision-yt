@@ -107,6 +107,7 @@ jobs:
             > **OnePlus / OxygenOS tip:** If scrolling feels capped at 60 Hz, check **Settings → Display & brightness → Screen refresh rate → App-specific refresh rate → VISION → 120 Hz**.
 
             ### Highlights
+            - In-app GitHub Releases updater with SHA-256 verification and Settings check
             - Cinematic Home with `50%` full-bleed Hero (`1:1` YouTube Music artwork fallback) and dynamic YouTube filter pills (`All` default)
             - Morphing single-surface player (full portrait/landscape, floating YouTube-style mini-player, PiP, background audio)
             - Always-visible interactive bottom-edge progress bar with preview timestamp
