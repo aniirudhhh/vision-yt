@@ -43,6 +43,7 @@ import me.rerere.hugeicons.stroke.Tick02
 import me.rerere.hugeicons.stroke.Touch01
 import me.rerere.hugeicons.stroke.User
 import me.rerere.hugeicons.stroke.UserCircle02
+import me.rerere.hugeicons.stroke.WifiOff01
 
 /**
  * Centralized Hugeicons (stroke) icon registry for VISION.
@@ -94,4 +95,5 @@ object VisionIcons {
     val SearchOff: ImageVector get() = HugeIcons.SearchRemove
     val Download: ImageVector get() = HugeIcons.Download01
     val ExternalLink: ImageVector get() = HugeIcons.ArrowUpRight01
+    val WifiOff: ImageVector get() = HugeIcons.WifiOff01
 }

@@ -22,20 +22,28 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -64,6 +72,8 @@ import androidx.compose.ui.zIndex
 import com.nuvioyt.app.data.AppSettingsStore
 import com.nuvioyt.app.data.AppUpdater
 import com.nuvioyt.app.data.ChannelNavRequest
+import com.nuvioyt.app.data.DownloadStore
+import com.nuvioyt.app.data.NetworkMonitor
 import com.nuvioyt.app.data.TasteStore
 import com.nuvioyt.app.data.YouTubeCookieStore
 import com.nuvioyt.app.player.PlayerBridge
@@ -76,6 +86,7 @@ import com.nuvioyt.app.ui.nuvio.components.NuvioSheetDivider
 import com.nuvioyt.app.ui.nuvio.jelly.FloatingNavigationBar
 import com.nuvioyt.app.ui.nuvio.jelly.FloatingNavigationItem
 import com.nuvioyt.app.ui.nuvio.jelly.rememberNuvioNavBarScrollState
+import com.nuvioyt.app.ui.nuvio.theme.NuvioRadius
 import com.nuvioyt.app.ui.nuvio.theme.NuvioTheme
 import com.nuvioyt.app.ui.nuvio.theme.nuvioPalette
 import com.nuvioyt.app.ui.screens.ChannelScreen
@@ -152,6 +163,10 @@ private fun NuvioYTAppRoot(isInPip: Boolean) {
     var feeds by remember { mutableStateOf<TasteStore.FeedData?>(null) }
     var isLoadingFeeds by remember { mutableStateOf(true) }
     var libraryRefreshToken by remember { mutableIntStateOf(0) }
+    var openDownloadsToken by remember { mutableIntStateOf(0) }
+    var didAutoJumpOffline by remember { mutableStateOf(false) }
+    val isOnline by NetworkMonitor.isOnline.collectAsState()
+    val completedDownloads by DownloadStore.completed.collectAsState()
     val playerExpandState = remember { mutableFloatStateOf(0f) }
 
     val hazeState = remember { HazeState() }
@@ -187,10 +202,35 @@ private fun NuvioYTAppRoot(isInPip: Boolean) {
         }
     }
 
+    fun selectTab(index: Int) {
+        visitedTabs = visitedTabs + index
+        activeTab = index
+        navBarScrollState.expand()
+    }
+
+    fun openDownloads() {
+        openDownloadsToken++
+        selectTab(3)
+    }
+
     LaunchedEffect(Unit) {
         loadFeeds()
-        delay(2500L)
-        AppUpdater.checkForUpdates(manual = false)
+        delay(650L)
+        if (!NetworkMonitor.refresh() && !didAutoJumpOffline && DownloadStore.completed.value.isNotEmpty()) {
+            didAutoJumpOffline = true
+            openDownloads()
+        }
+        delay(1850L)
+        if (NetworkMonitor.isOnline.value) {
+            AppUpdater.checkForUpdates(manual = false)
+        }
+    }
+
+    // Auto-reload Home feed when internet comes back and Home has nothing loaded yet
+    LaunchedEffect(isOnline) {
+        if (isOnline && feeds?.forYou.isNullOrEmpty() && !isLoadingFeeds) {
+            loadFeeds(isRefresh = true)
+        }
     }
 
     // Request Android 13+ notification permission once so Control Panel, Lock Screen,
@@ -225,12 +265,6 @@ private fun NuvioYTAppRoot(isInPip: Boolean) {
         }
     }
 
-    fun selectTab(index: Int) {
-        visitedTabs = visitedTabs + index
-        activeTab = index
-        navBarScrollState.expand()
-    }
-
     val showNavbar = !isInPip && !showSettings && !showYouTubeLogin && activeChannel == null && !isPlayerExpanded
 
     Box(modifier = Modifier.fillMaxSize().background(palette.background)) {
@@ -261,6 +295,117 @@ private fun NuvioYTAppRoot(isInPip: Boolean) {
                                 onPlayVideo = { playerHost.openVideo(it) },
                                 onOpenChannel = { activeChannel = it },
                             )
+                            if (!isOnline) {
+                                val hasHomeItems = !feeds?.forYou.isNullOrEmpty()
+                                if (!hasHomeItems && !isLoadingFeeds) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .background(palette.background)
+                                            .padding(horizontal = 28.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Column(
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(56.dp)
+                                                    .clip(RoundedCornerShape(NuvioRadius.xl))
+                                                    .background(palette.surface)
+                                                    .border(0.75.dp, palette.borderSubtle, RoundedCornerShape(NuvioRadius.xl)),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Icon(
+                                                    imageVector = VisionIcons.WifiOff,
+                                                    contentDescription = null,
+                                                    tint = palette.textPrimary,
+                                                    modifier = Modifier.size(26.dp),
+                                                )
+                                            }
+                                            Text(
+                                                text = "No internet connection",
+                                                style = MaterialTheme.typography.headlineSmall,
+                                                color = palette.textPrimary,
+                                            )
+                                            Text(
+                                                text = if (completedDownloads.isNotEmpty()) {
+                                                    "You're offline. Watch your ${completedDownloads.size} saved download(s) or retry when connected."
+                                                } else {
+                                                    "You're offline. Check your Wi-Fi or mobile data and try again."
+                                                },
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = palette.textMuted,
+                                            )
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                            ) {
+                                                Button(
+                                                    onClick = {
+                                                        if (NetworkMonitor.refresh()) {
+                                                            loadFeeds(isRefresh = true)
+                                                        }
+                                                    },
+                                                    modifier = Modifier.weight(1f).heightIn(min = 46.dp),
+                                                    shape = RoundedCornerShape(NuvioRadius.xl),
+                                                    colors = ButtonDefaults.buttonColors(
+                                                        containerColor = palette.overlayHover,
+                                                        contentColor = palette.textPrimary,
+                                                    ),
+                                                    contentPadding = PaddingValues(horizontal = 14.dp),
+                                                ) {
+                                                    Text("Retry", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                                                }
+                                                Button(
+                                                    onClick = { openDownloads() },
+                                                    modifier = Modifier.weight(1f).heightIn(min = 46.dp),
+                                                    shape = RoundedCornerShape(NuvioRadius.xl),
+                                                    colors = ButtonDefaults.buttonColors(
+                                                        containerColor = palette.accent,
+                                                        contentColor = palette.onAccent,
+                                                    ),
+                                                    contentPadding = PaddingValues(horizontal = 14.dp),
+                                                ) {
+                                                    Text("Downloads", style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                                                }
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    Surface(
+                                        modifier = Modifier
+                                            .align(Alignment.TopCenter)
+                                            .statusBarsPadding()
+                                            .padding(top = 56.dp)
+                                            .clip(RoundedCornerShape(999.dp))
+                                            .clickable { openDownloads() },
+                                        shape = RoundedCornerShape(999.dp),
+                                        color = palette.surface.copy(alpha = 0.94f),
+                                        border = androidx.compose.foundation.BorderStroke(0.75.dp, palette.borderStrong),
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = VisionIcons.WifiOff,
+                                                contentDescription = null,
+                                                tint = palette.textPrimary,
+                                                modifier = Modifier.size(14.dp),
+                                            )
+                                            Text(
+                                                text = "No internet · Open Downloads",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = palette.textPrimary,
+                                                maxLines = 1,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                     if (1 in visitedTabs) {
@@ -307,6 +452,7 @@ private fun NuvioYTAppRoot(isInPip: Boolean) {
                         ) {
                             LibraryScreen(
                                 refreshToken = libraryRefreshToken,
+                                openDownloadsToken = openDownloadsToken,
                                 onCleared = { libraryRefreshToken++ },
                                 onPlayVideo = { playerHost.openVideo(it) },
                                 onOpenChannel = { activeChannel = it },

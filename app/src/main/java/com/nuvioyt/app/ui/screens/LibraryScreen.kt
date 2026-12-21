@@ -30,6 +30,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -49,6 +50,7 @@ import com.nuvioyt.app.data.AppSettingsStore
 import com.nuvioyt.app.data.ChannelNavRequest
 import com.nuvioyt.app.data.DownloadEntry
 import com.nuvioyt.app.data.DownloadStore
+import com.nuvioyt.app.data.NetworkMonitor
 import com.nuvioyt.app.data.TasteStore
 import com.nuvioyt.app.data.VideoItem
 import com.nuvioyt.app.ui.components.VideoFeedCard
@@ -61,17 +63,22 @@ import com.nuvioyt.app.ui.nuvio.theme.nuvioPalette
 @Composable
 fun LibraryScreen(
     refreshToken: Int,
+    openDownloadsToken: Int = 0,
     onCleared: () -> Unit,
     onPlayVideo: (VideoItem) -> Unit,
     onOpenChannel: (ChannelNavRequest) -> Unit = {},
 ) {
     val palette = MaterialTheme.nuvioPalette
     val settings by AppSettingsStore.state.collectAsState()
+    val isOnline by NetworkMonitor.isOnline.collectAsState()
     val completedDownloads by DownloadStore.completed.collectAsState()
     val activeDownloadsMap by DownloadStore.active.collectAsState()
     val activeDownloads = remember(activeDownloadsMap) { activeDownloadsMap.values.toList() }
 
-    var tab by remember { mutableIntStateOf(0) } // 0=History, 1=Saved, 2=Liked, 3=Downloads
+    var tab by remember { mutableIntStateOf(if (openDownloadsToken > 0) 3 else 0) } // 0=History, 1=Saved, 2=Liked, 3=Downloads
+    LaunchedEffect(openDownloadsToken) {
+        if (openDownloadsToken > 0) tab = 3
+    }
     val profile = remember(refreshToken) { TasteStore.profile }
     val likedVideos = remember(refreshToken) {
         val byId = (profile.history + profile.saved).associateBy { it.id }
@@ -97,11 +104,38 @@ fun LibraryScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Text(
-                text = "Library",
-                style = MaterialTheme.typography.displayLarge,
-                color = palette.textPrimary,
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    text = "Library",
+                    style = MaterialTheme.typography.displayLarge,
+                    color = palette.textPrimary,
+                )
+                if (!isOnline) {
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(palette.surface)
+                            .padding(horizontal = 10.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Icon(
+                            imageVector = VisionIcons.WifiOff,
+                            contentDescription = null,
+                            tint = palette.textMuted,
+                            modifier = Modifier.size(13.dp),
+                        )
+                        Text(
+                            text = "Offline",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = palette.textMuted,
+                        )
+                    }
+                }
+            }
             if (tab == 0 && profile.history.isNotEmpty()) {
                 TextButton(onClick = {
                     TasteStore.clearHistory()
