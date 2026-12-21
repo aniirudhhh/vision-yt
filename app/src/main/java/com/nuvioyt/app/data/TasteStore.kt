@@ -22,6 +22,11 @@ data class TasteProfile(
     val lastHeroId: String? = null,
     val subscribedChannels: List<SubscribedChannel> = emptyList(),
     val watchPositions: Map<String, Long> = emptyMap(),
+    // On-device recommendation brain (inspired by FlowNeuroEngine — Flow Android Client)
+    val topicScores: Map<String, Float> = emptyMap(),
+    val topicLastServedMs: Map<String, Long> = emptyMap(),
+    val impressionTimestamps: Map<String, Long> = emptyMap(),
+    val dayPartTopics: Map<String, List<String>> = emptyMap(),
 )
 
 /**
@@ -68,11 +73,14 @@ object TasteStore {
 
     fun recordPlay(item: VideoItem) {
         val newHistory = (listOf(item) + profile.history.filterNot { it.id == item.id }).take(100)
-        val newArtists = profile.artistScores.toMutableMap()
-        if (item.author.isNotBlank()) {
-            newArtists[item.author] = (newArtists[item.author] ?: 0) + 2
-        }
-        profile = profile.copy(history = newHistory, artistScores = newArtists)
+        profile = LocalTasteEngine.recordSignal(
+            profile = profile.copy(history = newHistory),
+            text = item.title,
+            author = item.author,
+            topicWeight = 1.5f,
+            artistWeight = 2,
+            recordDayPart = true,
+        )
         save()
     }
 
@@ -80,7 +88,12 @@ object TasteStore {
         val q = query.trim()
         if (q.length < 2) return
         val newSearches = (listOf(q) + profile.searches.filterNot { it.equals(q, true) }).take(15)
-        profile = profile.copy(searches = newSearches)
+        profile = LocalTasteEngine.recordSignal(
+            profile = profile.copy(searches = newSearches),
+            text = q,
+            topicWeight = 1.2f,
+            recordDayPart = true,
+        )
         save()
     }
 
@@ -113,12 +126,14 @@ object TasteStore {
             (listOf(item.id) + profile.likedIds.filterNot { it == item.id }).take(300)
         }
         val newDisliked = profile.dislikedIds.filterNot { it == item.id }
-        val newArtists = profile.artistScores.toMutableMap()
-        if (item.author.isNotBlank()) {
-            val delta = if (wasLiked) -3 else 3
-            newArtists[item.author] = ((newArtists[item.author] ?: 0) + delta).coerceAtLeast(0)
-        }
-        profile = profile.copy(likedIds = newLiked, dislikedIds = newDisliked, artistScores = newArtists)
+        profile = LocalTasteEngine.recordSignal(
+            profile = profile.copy(likedIds = newLiked, dislikedIds = newDisliked),
+            text = item.title,
+            author = item.author,
+            topicWeight = if (wasLiked) -2.5f else 3.0f,
+            artistWeight = if (wasLiked) -3 else 3,
+            recordDayPart = !wasLiked,
+        )
         save()
         return if (wasLiked) 0 else 1
     }
@@ -132,12 +147,13 @@ object TasteStore {
             (listOf(item.id) + profile.dislikedIds.filterNot { it == item.id }).take(300)
         }
         val newLiked = profile.likedIds.filterNot { it == item.id }
-        val newArtists = profile.artistScores.toMutableMap()
-        if (item.author.isNotBlank()) {
-            val delta = if (wasDisliked) 2 else -2
-            newArtists[item.author] = ((newArtists[item.author] ?: 0) + delta).coerceAtLeast(0)
-        }
-        profile = profile.copy(likedIds = newLiked, dislikedIds = newDisliked, artistScores = newArtists)
+        profile = LocalTasteEngine.recordSignal(
+            profile = profile.copy(likedIds = newLiked, dislikedIds = newDisliked),
+            text = item.title,
+            author = item.author,
+            topicWeight = if (wasDisliked) 1.5f else -2.5f,
+            artistWeight = if (wasDisliked) 2 else -2,
+        )
         save()
         return if (wasDisliked) 0 else -1
     }
@@ -199,7 +215,15 @@ object TasteStore {
     }
 
     fun clearHistory() {
-        profile = profile.copy(history = emptyList(), artistScores = emptyMap(), searches = emptyList())
+        profile = profile.copy(
+            history = emptyList(),
+            artistScores = emptyMap(),
+            searches = emptyList(),
+            topicScores = emptyMap(),
+            topicLastServedMs = emptyMap(),
+            impressionTimestamps = emptyMap(),
+            dayPartTopics = emptyMap(),
+        )
         save()
     }
 
@@ -261,22 +285,28 @@ object TasteStore {
                 val ytMore = InnerTubeFeedClient.loadMoreHomeFeed(existingIds)
                 if (ytMore.isNotEmpty()) return@withContext ytMore
             }
-            // Fallback discovery seed (also covers logged-out users so Home never ends)
-            val topArtist = profile.artistScores.entries.maxByOrNull { it.value }?.key
-            val seedQuery = if (pageIndex % 4 == 0 && !topArtist.isNullOrBlank()) {
-                "$topArtist hit songs"
-            } else {
-                INFINITE_FALLBACK_QUERIES[pageIndex % INFINITE_FALLBACK_QUERIES.size]
-            }
-            val found = clean(YouTubeEngine.searchVideos(seedQuery))
+            // Local zero-login discovery powered by LocalTasteEngine (inspired by FlowNeuroEngine)
+            val (queries, updatedServed) = LocalTasteEngine.pickDiscoveryQueries(
+                profile = profile,
+                count = 1,
+                pageIndex = pageIndex,
+            )
+            profile = profile.copy(topicLastServedMs = updatedServed)
+            val seedQuery = queries.firstOrNull()
+                ?: INFINITE_FALLBACK_QUERIES[pageIndex % INFINITE_FALLBACK_QUERIES.size]
+            val raw = clean(YouTubeEngine.searchVideos(seedQuery))
                 .filterNot { it.id in existingIds }
-                .distinctBy { it.id }
-            found
+            val ranked = LocalTasteEngine.rankCandidates(raw, profile)
+            profile = LocalTasteEngine.recordImpressions(profile, ranked.take(12).map { it.id })
+            save()
+            ranked
         }
 
     suspend fun loadFeeds(isRefresh: Boolean = false): FeedData = withContext(Dispatchers.IO) {
         val useAccountFeed = YouTubeCookieStore.isConnected.value && AppSettingsStore.current.useCookieFeed
-        val topArtist = profile.artistScores.entries.maxByOrNull { it.value }?.key
+        val (neuroQueries, updatedServed) = if (!useAccountFeed) {
+            LocalTasteEngine.pickDiscoveryQueries(profile = profile, count = 4, pageIndex = 0)
+        } else emptyList<String>() to profile.topicLastServedMs
         val fetched = coroutineScope {
             val ytDef = async {
                 if (useAccountFeed) InnerTubeFeedClient.fetchHomeFeed(isRefresh = isRefresh) else emptyList()
@@ -286,8 +316,12 @@ object TasteStore {
             val aDef = async { clean(YouTubeEngine.searchVideos(QUERY_ARIJIT)) }
             val tDef = async { clean(YouTubeEngine.searchVideos(QUERY_TRENDING)) }
             val pDef = async {
-                if (!useAccountFeed && topArtist != null) {
-                    clean(YouTubeEngine.searchVideos("$topArtist official song"))
+                if (!useAccountFeed && neuroQueries.isNotEmpty()) {
+                    coroutineScope {
+                        neuroQueries.map { q -> async { clean(YouTubeEngine.searchVideos(q)) } }
+                            .flatMap { it.await() }
+                            .distinctBy { it.id }
+                    }
                 } else emptyList()
             }
             FeedFetchResult(
@@ -307,16 +341,32 @@ object TasteStore {
         val personal = fetched.personal
 
         val recentIds = profile.history.take(8).map { it.id }.toSet()
-        val buckets = listOf(personal, bhojpuri, jhankar, arijit).filter { it.isNotEmpty() }
-        val blended = mutableListOf<VideoItem>()
-        val seen = mutableSetOf<String>()
-        val maxLen = buckets.maxOfOrNull { it.size } ?: 0
-        for (i in 0 until maxLen) {
-            for (bucket in buckets) {
-                val item = bucket.getOrNull(i) ?: continue
-                if (!seen.add(item.id)) continue
-                blended.add(item)
+        val hasLocalBrain = profile.topicScores.isNotEmpty() || profile.artistScores.isNotEmpty() || profile.subscribedChannels.isNotEmpty()
+        val rawPool = if (!useAccountFeed && hasLocalBrain && personal.isNotEmpty()) {
+            personal + trending
+        } else {
+            val buckets = listOf(personal, bhojpuri, jhankar, arijit).filter { it.isNotEmpty() }
+            val mixed = mutableListOf<VideoItem>()
+            val seenMix = mutableSetOf<String>()
+            val maxLen = buckets.maxOfOrNull { it.size } ?: 0
+            for (i in 0 until maxLen) {
+                for (bucket in buckets) {
+                    val item = bucket.getOrNull(i) ?: continue
+                    if (seenMix.add(item.id)) mixed.add(item)
+                }
             }
+            mixed
+        }
+        val blended = if (!useAccountFeed) {
+            val ranked = LocalTasteEngine.rankCandidates(rawPool, profile)
+            profile = LocalTasteEngine.recordImpressions(
+                profile.copy(topicLastServedMs = updatedServed),
+                ranked.take(20).map { it.id },
+            )
+            save()
+            ranked
+        } else {
+            rawPool
         }
         val localForYou = blended.sortedBy { if (it.id in recentIds) 1 else 0 }.take(30)
         val finalForYou = if (ytHome.isNotEmpty()) {

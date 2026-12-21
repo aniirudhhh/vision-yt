@@ -107,6 +107,7 @@ jobs:
             > **OnePlus / OxygenOS tip:** If scrolling feels capped at 60 Hz, check **Settings → Display & brightness → Screen refresh rate → App-specific refresh rate → VISION → 120 Hz**.
 
             ### Highlights
+            - On-device zero-login recommendation engine (`LocalTasteEngine`, inspired by Flow Android Client): topic maturity gating, staleness rotation, time-of-day taste buckets, anti-repetition impression suppression, and creator diversity
             - Offline mode: clear "No internet connection" Home state, floating Offline pill, auto-open Downloads when offline, and auto-reload on reconnect
             - Filtered out unplayable Members-only videos from Home, chips, infinite scroll, Subscriptions, and Related feeds
             - Accelerated parallel chunked offline Downloads (4x 2 MB `Range` workers) with live `MB/s` speed readout

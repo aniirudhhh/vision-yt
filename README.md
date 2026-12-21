@@ -133,3 +133,11 @@ cd vision-yt
 ```
 
 Output: `app/build/outputs/apk/release/app-release.apk`
+
+---
+
+## Credits
+
+- **On-device recommendation design** (`LocalTasteEngine`) inspired by [**Flow Android Client (`FlowNeuroEngine`)**](https://github.com/Flow-Tube/Flow) — topic maturity gating, staleness-weighted interest rotation, and impression suppression.
+- **UI design language** inspired by [**NuvioMobile**](https://github.com/NuvioMedia/NuvioMobile).
+- **Icons** by [Hugeicons](https://hugeicons.com/) · **Lyrics** by [LRCLIB](https://lrclib.net/) · **Sponsor segments** by [SponsorBlock](https://sponsor.ajay.app/).
