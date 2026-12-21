@@ -23,16 +23,16 @@
 <div align="center">
   <table>
     <tr>
-      <td align="center"><img src="assets/screen-home.png" alt="Home" width="205" /></td>
-      <td align="center"><img src="assets/screen-player.png" alt="Player" width="205" /></td>
-      <td align="center"><img src="assets/screen-search.png" alt="Search" width="205" /></td>
-      <td align="center"><img src="assets/screen-downloads.png" alt="Downloads" width="205" /></td>
+      <td align="center"><img src="assets/screen-home.jpg" alt="Home" width="205" /></td>
+      <td align="center"><img src="assets/screen-player.jpg" alt="Player" width="205" /></td>
+      <td align="center"><img src="assets/screen-search.jpg" alt="Search" width="205" /></td>
+      <td align="center"><img src="assets/screen-library.jpg" alt="Library" width="205" /></td>
     </tr>
     <tr>
       <td align="center"><sub>Home</sub></td>
       <td align="center"><sub>Player</sub></td>
       <td align="center"><sub>Search</sub></td>
-      <td align="center"><sub>Downloads</sub></td>
+      <td align="center"><sub>Library</sub></td>
     </tr>
   </table>
 </div>
