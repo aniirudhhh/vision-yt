@@ -40,3 +40,8 @@
 -dontwarn coil3.**
 -dontwarn dev.chrisbanes.haze.**
 -dontwarn me.rerere.hugeicons.**
+
+# Sentry
+-keepattributes LineNumberTable,SourceFile
+-renamesourcefileattribute SourceFile
+-dontwarn io.sentry.**

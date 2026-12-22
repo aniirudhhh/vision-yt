@@ -34,10 +34,12 @@ import me.rerere.hugeicons.stroke.MoreVertical
 import me.rerere.hugeicons.stroke.Next
 import me.rerere.hugeicons.stroke.Palette
 import me.rerere.hugeicons.stroke.Pause
+import me.rerere.hugeicons.stroke.PencilEdit02
 import me.rerere.hugeicons.stroke.Play
 import me.rerere.hugeicons.stroke.PlayList
 import me.rerere.hugeicons.stroke.PlayListAdd
 import me.rerere.hugeicons.stroke.PlusSign
+import me.rerere.hugeicons.stroke.Previous
 import me.rerere.hugeicons.stroke.Queue01
 import me.rerere.hugeicons.stroke.Queue02
 import me.rerere.hugeicons.stroke.Refresh
@@ -82,6 +84,8 @@ object VisionIcons {
     val Play: ImageVector get() = HugeIcons.Play
     val Pause: ImageVector get() = HugeIcons.Pause
     val Next: ImageVector get() = HugeIcons.Next
+    val Previous: ImageVector get() = HugeIcons.Previous
+    val Edit: ImageVector get() = HugeIcons.PencilEdit02
     val Replay10: ImageVector get() = HugeIcons.GoBackward10Sec
     val Forward10: ImageVector get() = HugeIcons.GoForward10Sec
     val Quality: ImageVector get() = HugeIcons.Hd

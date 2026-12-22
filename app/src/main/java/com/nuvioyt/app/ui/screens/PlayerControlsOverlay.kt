@@ -184,7 +184,9 @@ internal fun NuvioPlayerControlsShell(
     onTogglePlayback: () -> Unit,
     onSeekBack: () -> Unit,
     onSeekForward: () -> Unit,
+    onSkipPrevious: () -> Unit = onSeekBack,
     onSkipNext: () -> Unit,
+    onSettingsClick: (() -> Unit)? = null,
     onQualityClick: () -> Unit,
     onSpeedClick: () -> Unit,
     onDownloadClick: (() -> Unit)? = null,
@@ -269,6 +271,22 @@ internal fun NuvioPlayerControlsShell(
                             modifier = Modifier.size(22.dp),
                         )
                     }
+                    if (onSettingsClick != null) {
+                        IconButton(
+                            onClick = {
+                                onInteraction()
+                                onSettingsClick()
+                            },
+                            modifier = Modifier.size(48.dp),
+                        ) {
+                            Icon(
+                                imageVector = VisionIcons.Settings,
+                                contentDescription = "Player settings",
+                                tint = Color.White,
+                                modifier = Modifier.size(21.dp),
+                            )
+                        }
+                    }
                     IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
                         Icon(
                             imageVector = VisionIcons.ArrowBack,
@@ -292,17 +310,33 @@ internal fun NuvioPlayerControlsShell(
                             modifier = Modifier.size(20.dp),
                         )
                     }
+                    if (onSettingsClick != null) {
+                        IconButton(
+                            onClick = {
+                                onInteraction()
+                                onSettingsClick()
+                            },
+                            modifier = Modifier.size(44.dp),
+                        ) {
+                            Icon(
+                                imageVector = VisionIcons.Settings,
+                                contentDescription = "Player settings",
+                                tint = Color.White,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                    }
                 }
             }
 
-            // Center controls: Replay10, Play/Pause (or buffering spinner), Forward10
-            val centerGap = if (isFullscreen) 56.dp else 36.dp
-            val playIconSize = if (isFullscreen) 44.dp else 34.dp
-            val sideIconSize = if (isFullscreen) 36.dp else 28.dp
+            // Center controls: Previous, Play/Pause (or buffering spinner), Next (double-tap sides still seeks ±10s)
+            val centerGap = if (isFullscreen) 56.dp else 40.dp
+            val playIconSize = if (isFullscreen) 46.dp else 36.dp
+            val sideIconSize = if (isFullscreen) 32.dp else 26.dp
             Row(
                 modifier = Modifier
                     .align(Alignment.Center)
-                    .padding(bottom = if (isFullscreen) 24.dp else 8.dp),
+                    .padding(bottom = if (isFullscreen) 24.dp else 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(centerGap),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -311,14 +345,14 @@ internal fun NuvioPlayerControlsShell(
                         .clip(CircleShape)
                         .clickable {
                             onInteraction()
-                            onSeekBack()
+                            onSkipPrevious()
                         }
                         .padding(10.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
-                        imageVector = VisionIcons.Replay10,
-                        contentDescription = "Seek back 10 seconds",
+                        imageVector = VisionIcons.Previous,
+                        contentDescription = "Previous video",
                         tint = Color.White,
                         modifier = Modifier.size(sideIconSize),
                     )
@@ -355,15 +389,15 @@ internal fun NuvioPlayerControlsShell(
                         .clip(CircleShape)
                         .clickable {
                             onInteraction()
-                            onSeekForward()
+                            onSkipNext()
                         }
                         .padding(10.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
-                        imageVector = VisionIcons.Forward10,
-                        contentDescription = "Seek forward 10 seconds",
-                        tint = Color.White,
+                        imageVector = VisionIcons.Next,
+                        contentDescription = "Next video",
+                        tint = if (hasNext) Color.White else Color.White.copy(alpha = 0.4f),
                         modifier = Modifier.size(sideIconSize),
                     )
                 }

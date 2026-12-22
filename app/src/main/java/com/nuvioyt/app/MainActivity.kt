@@ -99,6 +99,7 @@ import com.nuvioyt.app.ui.screens.ChannelScreen
 import com.nuvioyt.app.ui.screens.HomeScreen
 import com.nuvioyt.app.ui.screens.LibraryScreen
 import com.nuvioyt.app.ui.screens.PlayerScreen
+import com.nuvioyt.app.ui.screens.PlaylistScreen
 import com.nuvioyt.app.ui.screens.SearchScreen
 import com.nuvioyt.app.ui.screens.SettingsScreen
 import com.nuvioyt.app.ui.screens.SubscriptionsScreen
@@ -163,6 +164,10 @@ private fun NuvioYTAppRoot(isInPip: Boolean) {
     var activeChannel by remember { mutableStateOf<ChannelNavRequest?>(null) }
     var lastRenderedChannel by remember { mutableStateOf<ChannelNavRequest?>(null) }
     if (activeChannel != null) lastRenderedChannel = activeChannel
+    var activePlaylistId by remember { mutableStateOf<String?>(null) }
+    var lastRenderedPlaylistId by remember { mutableStateOf<String?>(null) }
+    if (activePlaylistId != null) lastRenderedPlaylistId = activePlaylistId
+    var homeScrollToTopToken by remember { mutableIntStateOf(0) }
     var optionsTarget by remember { mutableStateOf<VideoItem?>(null) }
     var playlistTarget by remember { mutableStateOf<VideoItem?>(null) }
     var downloadTarget by remember { mutableStateOf<VideoItem?>(null) }
@@ -275,7 +280,7 @@ private fun NuvioYTAppRoot(isInPip: Boolean) {
         }
     }
 
-    val showNavbar = !isInPip && !showSettings && !showYouTubeLogin && activeChannel == null && !isPlayerExpanded
+    val showNavbar = !isInPip && !showSettings && !showYouTubeLogin && activeChannel == null && activePlaylistId == null && !isPlayerExpanded
 
     Box(modifier = Modifier.fillMaxSize().background(palette.background)) {
         if (!isInPip) {
@@ -300,6 +305,7 @@ private fun NuvioYTAppRoot(isInPip: Boolean) {
                             HomeScreen(
                                 feeds = feeds,
                                 isLoading = isLoadingFeeds,
+                                scrollToTopToken = homeScrollToTopToken,
                                 onRefresh = { loadFeeds(isRefresh = true) },
                                 onProfileClick = { showProfileModal = true },
                                 onPlayVideo = { playerHost.openVideo(it) },
@@ -469,6 +475,7 @@ private fun NuvioYTAppRoot(isInPip: Boolean) {
                                 onCleared = { libraryRefreshToken++ },
                                 onPlayVideo = { playerHost.openVideo(it) },
                                 onPlayPlaylist = { items, idx -> playerHost.openPlaylist(items, idx) },
+                                onOpenPlaylist = { activePlaylistId = it },
                                 onOpenChannel = { activeChannel = it },
                                 onMoreClick = { optionsTarget = it },
                             )
@@ -484,7 +491,13 @@ private fun NuvioYTAppRoot(isInPip: Boolean) {
                             label = "Home",
                             icon = VisionIcons.Home,
                             selected = activeTab == 0,
-                            onClick = { selectTab(0) },
+                            onClick = {
+                                if (activeTab == 0) {
+                                    homeScrollToTopToken++
+                                } else {
+                                    selectTab(0)
+                                }
+                            },
                         ),
                         FloatingNavigationItem(
                             label = "Search",
@@ -593,24 +606,6 @@ private fun NuvioYTAppRoot(isInPip: Boolean) {
                                 showSettings = true
                             },
                         )
-                        NuvioSheetActionRow(
-                            title = "Library",
-                            subtitle = "History, saved and liked videos",
-                            icon = VisionIcons.Library,
-                            onClick = {
-                                showProfileModal = false
-                                activeTab = 3
-                            },
-                        )
-                        NuvioSheetActionRow(
-                            title = "Refresh feed",
-                            subtitle = "Reload Home recommendations",
-                            icon = VisionIcons.Refresh,
-                            onClick = {
-                                showProfileModal = false
-                                loadFeeds(isRefresh = true)
-                            },
-                        )
                     }
                 }
             }
@@ -658,6 +653,21 @@ private fun NuvioYTAppRoot(isInPip: Boolean) {
                     )
                 }
             }
+            AnimatedVisibility(
+                visible = activePlaylistId != null && !isPlayerExpanded && !showSettings && !showYouTubeLogin && activeChannel == null,
+                enter = slideInHorizontally(tween(300, easing = navEasing)) { (it * 0.35f).toInt() } + fadeIn(tween(240)),
+                exit = slideOutHorizontally(tween(240, easing = navEasing)) { (it * 0.35f).toInt() } + fadeOut(tween(180)),
+            ) {
+                lastRenderedPlaylistId?.let { plId ->
+                    PlaylistScreen(
+                        playlistId = plId,
+                        onPlayPlaylist = { items, idx -> playerHost.openPlaylist(items, idx) },
+                        onOpenChannel = { activeChannel = it },
+                        onMoreClick = { optionsTarget = it },
+                        onClose = { activePlaylistId = null },
+                    )
+                }
+            }
         }
 
         // Single unified live-video morph layer (full player <-> YouTube floating mini-player <-> PiP)
@@ -665,7 +675,7 @@ private fun NuvioYTAppRoot(isInPip: Boolean) {
             PlayerScreen(
                 host = playerHost,
                 isInPip = isInPip,
-                showNavbarBehindMini = !showSettings && !showYouTubeLogin && activeChannel == null,
+                showNavbarBehindMini = !showSettings && !showYouTubeLogin && activeChannel == null && activePlaylistId == null,
                 subscriptionsVersion = subscriptionsVersion,
                 onOpenChannel = { activeChannel = it },
                 onSubscriptionsChanged = { subscriptionsVersion++ },

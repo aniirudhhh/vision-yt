@@ -96,6 +96,7 @@ import com.nuvioyt.app.ui.nuvio.theme.nuvioPalette
 fun HomeScreen(
     feeds: TasteStore.FeedData?,
     isLoading: Boolean,
+    scrollToTopToken: Int = 0,
     onRefresh: () -> Unit,
     onProfileClick: () -> Unit,
     onPlayVideo: (VideoItem) -> Unit,
@@ -107,6 +108,12 @@ fun HomeScreen(
     val palette = MaterialTheme.nuvioPalette
     val listState = rememberLazyListState()
     val density = LocalDensity.current
+
+    LaunchedEffect(scrollToTopToken) {
+        if (scrollToTopToken > 0) {
+            listState.animateScrollToItem(0)
+        }
+    }
 
     val videos = remember(feeds, settings.defaultHomeTab) {
         when (settings.defaultHomeTab) {

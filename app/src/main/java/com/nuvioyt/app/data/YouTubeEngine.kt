@@ -268,46 +268,51 @@ object YouTubeEngine {
 
             val audioDash = bestAudio?.toDashSegmentInfo()
 
-            // One best representation per quality tier (2160p -> 1440p -> 1080p -> 720p -> 480p -> 360p)
-            val targets = listOf(2160, 1440, 1080, 720, 480, 360)
+            // Group by actual stream height so 2:1 (960p/1280p/1920p) & ultrawide Tech Review videos
+            // never get dropped by exact 16:9 height matching!
             val options = mutableListOf<QualityOption>()
 
             if (bestAudio != null) {
-                for (h in targets) {
-                    val bestVideo = info.videoOnlyStreams
-                        .filter { !it.content.isNullOrBlank() && it.height == h }
-                        .sortedWith(
-                            compareByDescending<VideoStream> {
-                                it.format?.mimeType?.contains("mp4") == true
-                            }.thenByDescending {
-                                it.codec?.startsWith("avc1") == true
-                            }.thenByDescending {
-                                it.initEnd > it.initStart && it.indexEnd > it.indexStart
-                            }.thenByDescending { it.bitrate }
-                        )
-                        .firstOrNull()
-                    if (bestVideo != null) {
-                        val codecHint = when {
-                            bestVideo.codec?.startsWith("avc1") == true -> "H.264"
-                            bestVideo.codec?.startsWith("av01") == true -> "AV1"
-                            bestVideo.codec?.startsWith("vp9") == true ||
-                                bestVideo.codec?.startsWith("vp09") == true -> "VP9"
-                            else -> bestVideo.format?.suffix?.uppercase().orEmpty()
-                        }
-                        options.add(
-                            QualityOption(
-                                label = "${h}p",
-                                height = h,
-                                videoUrl = bestVideo.content,
-                                audioUrl = bestAudio.content,
-                                isAdaptive = true,
-                                codecHint = codecHint,
-                                videoDash = bestVideo.toDashSegmentInfo(),
-                                audioDash = audioDash,
+                info.videoOnlyStreams
+                    .filter { !it.content.isNullOrBlank() && it.height >= 240 }
+                    .groupBy { it.height }
+                    .entries
+                    .sortedByDescending { it.key }
+                    .take(8)
+                    .forEach { (h, candidates) ->
+                        val bestVideo = candidates
+                            .sortedWith(
+                                compareByDescending<VideoStream> {
+                                    it.format?.mimeType?.contains("mp4") == true
+                                }.thenByDescending {
+                                    it.codec?.startsWith("avc1") == true
+                                }.thenByDescending {
+                                    it.initEnd > it.initStart && it.indexEnd > it.indexStart
+                                }.thenByDescending { it.bitrate }
                             )
-                        )
+                            .firstOrNull()
+                        if (bestVideo != null) {
+                            val codecHint = when {
+                                bestVideo.codec?.startsWith("avc1") == true -> "H.264"
+                                bestVideo.codec?.startsWith("av01") == true -> "AV1"
+                                bestVideo.codec?.startsWith("vp9") == true ||
+                                    bestVideo.codec?.startsWith("vp09") == true -> "VP9"
+                                else -> bestVideo.format?.suffix?.uppercase().orEmpty()
+                            }
+                            options.add(
+                                QualityOption(
+                                    label = "${h}p",
+                                    height = h,
+                                    videoUrl = bestVideo.content,
+                                    audioUrl = bestAudio.content,
+                                    isAdaptive = true,
+                                    codecHint = codecHint,
+                                    videoDash = bestVideo.toDashSegmentInfo(),
+                                    audioDash = audioDash,
+                                )
+                            )
+                        }
                     }
-                }
             }
 
             // Progressive muxed MP4 fallback (contains BOTH video + audio in a single file!)
@@ -357,9 +362,12 @@ object YouTubeEngine {
 
             // If NewPipe returned zero playable qualities for a VOD, try InnerTube player fallback too
             if (!bundle.isLive && bundle.qualities.isEmpty()) {
+                Log.w(TAG, "NewPipe returned 0 qualities for $videoId — trying InnerTube fallback")
                 val fallback = fetchFallbackStreamBundle(videoId, normalizedExcluded)
-                if (fallback != null && fallback.qualities.isNotEmpty()) {
-                    streamCache[videoId] = CachedBundle(fallback, System.currentTimeMillis())
+                if (fallback != null && (fallback.qualities.isNotEmpty() || fallback.hlsUrl != null)) {
+                    if (fallback.qualities.isNotEmpty()) {
+                        streamCache[videoId] = CachedBundle(fallback, System.currentTimeMillis())
+                    }
                     return@withContext fallback
                 }
             }

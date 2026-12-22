@@ -31,6 +31,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -76,6 +77,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -130,6 +132,7 @@ import coil3.compose.AsyncImage
 import com.nuvioyt.app.R
 import com.nuvioyt.app.data.AppSettingsStore
 import com.nuvioyt.app.data.ChannelNavRequest
+import com.nuvioyt.app.data.ChapterParser
 import com.nuvioyt.app.data.DownloadStore
 import com.nuvioyt.app.data.LyricsClient
 import com.nuvioyt.app.data.LyricsResult
@@ -147,6 +150,7 @@ import com.nuvioyt.app.player.VisionRepeatMode
 import com.nuvioyt.app.ui.components.ChaptersSheet
 import com.nuvioyt.app.ui.components.ConfettiBurst
 import com.nuvioyt.app.ui.components.DownloadQualitySheet
+import com.nuvioyt.app.ui.components.SaveToPlaylistSheet
 import com.nuvioyt.app.ui.components.VideoFeedCard
 import com.nuvioyt.app.ui.nuvio.components.NuvioFloatingBottomSheet
 import com.nuvioyt.app.ui.nuvio.components.NuvioSheetActionRow
@@ -283,6 +287,9 @@ fun PlayerScreen(
     var showSleepTimerSheet by remember { mutableStateOf(false) }
     var showChaptersSheet by remember { mutableStateOf(false) }
     var showDownloadSheet by remember { mutableStateOf(false) }
+    var showPlayerSettingsSheet by remember { mutableStateOf(false) }
+    var showSavePlaylistSheet by remember { mutableStateOf(false) }
+    val tasteProfile by TasteStore.profileFlow.collectAsState()
     val completedDownloads by DownloadStore.completed.collectAsState()
     val activeDownloads by DownloadStore.active.collectAsState()
     var showDescriptionSheet by remember { mutableStateOf(false) }
@@ -741,7 +748,9 @@ fun PlayerScreen(
                     onTogglePlayback = { host.togglePlayback(); bumpInteraction() },
                     onSeekBack = { seekBy(-AppSettingsStore.current.doubleTapSeekSec * 1000L) },
                     onSeekForward = { seekBy(AppSettingsStore.current.doubleTapSeekSec * 1000L) },
+                    onSkipPrevious = { host.skipPrevious() },
                     onSkipNext = { host.skipNext() },
+                    onSettingsClick = { showPlayerSettingsSheet = true },
                     onQualityClick = { showQualitySheet = true },
                     onSpeedClick = { showSpeedSheet = true },
                     onDownloadClick = { showDownloadSheet = true },
@@ -948,7 +957,63 @@ fun PlayerScreen(
                                     }
                                 }
                             }
-                            Spacer(Modifier.height(12.dp))
+                            Spacer(Modifier.height(10.dp))
+
+                            // Direct Chapter chip right under title (one tap, no scrolling pills!)
+                            if (host.chapters.isNotEmpty()) {
+                                val chIdx = ChapterParser.currentChapterIndex(host.chapters, host.positionMs).coerceAtLeast(0)
+                                val activeCh = host.chapters[chIdx]
+                                Surface(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp)
+                                        .clip(RoundedCornerShape(NuvioRadius.lg))
+                                        .clickable { showChaptersSheet = true },
+                                    shape = RoundedCornerShape(NuvioRadius.lg),
+                                    color = palette.surface,
+                                    border = BorderStroke(0.5.dp, palette.borderSubtle),
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = VisionIcons.Chapters,
+                                            contentDescription = null,
+                                            tint = palette.accent,
+                                            modifier = Modifier.size(15.dp),
+                                        )
+                                        Text(
+                                            text = formatDuration(activeCh.startMs / 1000L),
+                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                            color = palette.accent,
+                                        )
+                                        Text(
+                                            text = activeCh.title,
+                                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                                            color = palette.textPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f),
+                                        )
+                                        Text(
+                                            text = "${chIdx + 1}/${host.chapters.size}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = palette.textMuted,
+                                        )
+                                        Icon(
+                                            imageVector = VisionIcons.ChevronRight,
+                                            contentDescription = null,
+                                            tint = palette.textMuted,
+                                            modifier = Modifier.size(15.dp),
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.height(10.dp))
+                            }
 
                             // 2. Action pills row (ABOVE channel row)
                             Row(
@@ -982,11 +1047,13 @@ fun PlayerScreen(
                                     active = host.reaction == -1,
                                     onClick = { host.toggleDislike() },
                                 )
+                                val inAnyPlaylist = tasteProfile.playlists.any { pl -> pl.videos.any { it.id == currentItem.id } }
+                                val isSavedAnywhere = host.isSaved || inAnyPlaylist
                                 PlayerSquirclePill(
-                                    icon = if (host.isSaved) VisionIcons.Heart else VisionIcons.Heart,
-                                    label = if (host.isSaved) "Saved" else "Save",
-                                    active = host.isSaved,
-                                    onClick = { host.toggleSaved() },
+                                    icon = if (isSavedAnywhere) VisionIcons.Check else VisionIcons.Bookmark,
+                                    label = if (isSavedAnywhere) "Saved" else "Save",
+                                    active = isSavedAnywhere,
+                                    onClick = { showSavePlaylistSheet = true },
                                 )
                                 PlayerSquirclePill(
                                     icon = VisionIcons.Share,
@@ -1015,20 +1082,6 @@ fun PlayerScreen(
                                             subBurstKey = 0
                                             showLyricsPanel = true
                                         },
-                                    )
-                                }
-                                PlayerSquirclePill(
-                                    icon = VisionIcons.History,
-                                    label = host.sleepTimerLabel,
-                                    active = host.sleepTimerRemainingSec != 0,
-                                    onClick = { showSleepTimerSheet = true },
-                                )
-                                if (host.chapters.isNotEmpty()) {
-                                    PlayerSquirclePill(
-                                        icon = VisionIcons.Chapters,
-                                        label = "Chapters",
-                                        active = showChaptersSheet,
-                                        onClick = { showChaptersSheet = true },
                                     )
                                 }
                                 if (host.bundle?.isLive != true) {
@@ -1550,7 +1603,9 @@ fun PlayerScreen(
                                 onTogglePlayback = { host.togglePlayback(); bumpInteraction() },
                                 onSeekBack = { seekBy(-AppSettingsStore.current.doubleTapSeekSec * 1000L) },
                                 onSeekForward = { seekBy(AppSettingsStore.current.doubleTapSeekSec * 1000L) },
+                                onSkipPrevious = { host.skipPrevious() },
                                 onSkipNext = { host.skipNext() },
+                                onSettingsClick = { showPlayerSettingsSheet = true },
                                 onQualityClick = { showQualitySheet = true },
                                 onSpeedClick = { showSpeedSheet = true },
                                 onDownloadClick = { showDownloadSheet = true },
@@ -1773,6 +1828,116 @@ fun PlayerScreen(
             onDismiss = { showDescriptionSheet = false },
             onSeek = { targetMs -> host.seekTo(targetMs) },
         )
+    }
+
+    if (showSavePlaylistSheet) {
+        SaveToPlaylistSheet(
+            video = currentItem,
+            onDismiss = { showSavePlaylistSheet = false },
+        )
+    }
+
+    if (showPlayerSettingsSheet) {
+        val isDl = completedDownloads.any { it.video.id == currentItem.id }
+        val activeDl = activeDownloads[currentItem.id]
+        NuvioFloatingBottomSheet(
+            onDismissRequest = { showPlayerSettingsSheet = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 4.dp, bottom = 10.dp),
+            ) {
+                NuvioSheetActionRow(
+                    title = "Quality",
+                    subtitle = host.selectedQuality?.let { "${it.label} · ${it.codecHint}" } ?: "Auto",
+                    icon = VisionIcons.Quality,
+                    showChevron = true,
+                    onClick = {
+                        showPlayerSettingsSheet = false
+                        showQualitySheet = true
+                    },
+                )
+                NuvioSheetActionRow(
+                    title = "Playback speed",
+                    subtitle = formatSpeedLabel(host.playbackSpeed),
+                    icon = VisionIcons.Speed,
+                    showChevron = true,
+                    onClick = {
+                        showPlayerSettingsSheet = false
+                        showSpeedSheet = true
+                    },
+                )
+                if (host.bundle?.isLive != true) {
+                    NuvioSheetActionRow(
+                        title = if (isDl) "Downloaded offline" else "Download",
+                        subtitle = when {
+                            activeDl != null && activeDl.error == null ->
+                                activeDl.progress?.let { "Downloading · ${(it * 100f).toInt()}%" } ?: "Downloading…"
+                            isDl -> "Saved inside VISION"
+                            else -> "Audio only or 360p–4K"
+                        },
+                        icon = if (isDl) VisionIcons.Check else VisionIcons.Download,
+                        showChevron = true,
+                        onClick = {
+                            showPlayerSettingsSheet = false
+                            showDownloadSheet = true
+                        },
+                    )
+                }
+                NuvioSheetActionRow(
+                    title = "Ambient mode",
+                    subtitle = if (appSettings.ambientMode) "On" else "Off",
+                    icon = VisionIcons.Palette,
+                    selected = appSettings.ambientMode,
+                    onClick = {
+                        AppSettingsStore.update { it.copy(ambientMode = !it.ambientMode) }
+                    },
+                )
+                NuvioSheetActionRow(
+                    title = "SponsorBlock",
+                    subtitle = if (appSettings.sponsorBlockEnabled) "On · Auto-skip enabled" else "Off",
+                    icon = VisionIcons.Feed,
+                    selected = appSettings.sponsorBlockEnabled,
+                    onClick = {
+                        AppSettingsStore.update { it.copy(sponsorBlockEnabled = !it.sponsorBlockEnabled) }
+                    },
+                )
+                NuvioSheetActionRow(
+                    title = "Sleep timer",
+                    subtitle = if (host.sleepTimerRemainingSec == 0) "Off" else host.sleepTimerLabel,
+                    icon = VisionIcons.History,
+                    showChevron = true,
+                    onClick = {
+                        showPlayerSettingsSheet = false
+                        showSleepTimerSheet = true
+                    },
+                )
+                if (host.chapters.isNotEmpty()) {
+                    NuvioSheetActionRow(
+                        title = "Chapters",
+                        subtitle = "${host.chapters.size} chapters",
+                        icon = VisionIcons.Chapters,
+                        showChevron = true,
+                        onClick = {
+                            showPlayerSettingsSheet = false
+                            showChaptersSheet = true
+                        },
+                    )
+                }
+                NuvioSheetActionRow(
+                    title = "Up Next queue",
+                    subtitle = "${host.queue.size} videos · ${host.repeatMode.label}",
+                    icon = VisionIcons.Playlist,
+                    showChevron = true,
+                    onClick = {
+                        showPlayerSettingsSheet = false
+                        showQueueSheet = true
+                    },
+                )
+            }
+        }
     }
 
     if (showChaptersSheet && host.chapters.isNotEmpty()) {

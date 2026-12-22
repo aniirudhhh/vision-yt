@@ -14,8 +14,8 @@ android {
         applicationId = "com.nuvioyt.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 18
-        versionName = "0.2.0"
+        versionCode = 19
+        versionName = "0.2.1"
     }
 
     val releaseKeystorePath = System.getenv("RELEASE_KEYSTORE_PATH")
@@ -121,4 +121,7 @@ dependencies {
 
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.10.0")
+
+    // Crash & error monitoring (explicitly initialized in NuvioYTApp with PII disabled)
+    implementation("io.sentry:sentry-android:8.69.0")
 }

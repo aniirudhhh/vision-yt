@@ -199,6 +199,8 @@ class PlayerHost(
     private var refreshAttempts by mutableIntStateOf(0)
     private val failedClients = mutableSetOf<String>()
     private val skippedSponsorUuids = mutableSetOf<String>()
+    private val manualQueueIds = mutableSetOf<String>()
+    private var isPlaylistQueue by mutableStateOf(false)
     private var isRecovering by mutableStateOf(false)
     private var lastSavedPosMs: Long = 0L
     private var loadJob: Job? = null
@@ -485,6 +487,15 @@ class PlayerHost(
                 isRecovering = false
                 if (currentItem?.id != item.id) return@onFailure
                 Log.e("NuvioYTPlayer", "Recovery failed for ${item.id} ($reason): ${err.message}")
+                runCatching {
+                    io.sentry.Sentry.withScope { scope ->
+                        scope.setTag("player_error", "recovery_failed")
+                        scope.setTag("source_client", bundle?.sourceClient ?: "unknown")
+                        scope.setExtra("video_id", item.id)
+                        scope.setExtra("reason", reason)
+                        io.sentry.Sentry.captureException(err)
+                    }
+                }
                 isBuffering = false
                 errorMsg = "Stream unavailable — tap Retry"
             }
@@ -572,6 +583,8 @@ class PlayerHost(
         if (existingIdx >= 0) {
             playAt(existingIdx)
         } else {
+            isPlaylistQueue = false
+            manualQueueIds.clear()
             queue = listOf(item)
             currentIndex = 0
             loadCurrent(item)
@@ -589,8 +602,10 @@ class PlayerHost(
     /** Plays a video selected from the Related Videos / filtered chips list with transition state. */
     fun playRelated(item: VideoItem, fromList: List<VideoItem> = emptyList()) {
         if (currentItem?.id == item.id) return
-        val nextUp = fromList.filter { it.id != item.id && !it.isLive }.take(15)
-        queue = listOf(item) + nextUp
+        isPlaylistQueue = false
+        val manualTail = queue.drop(currentIndex + 1).filter { it.id in manualQueueIds && it.id != item.id }
+        val nextUp = fromList.filter { it.id != item.id && !it.isLive && it.id !in manualQueueIds }.take(15)
+        queue = listOf(item) + manualTail + nextUp
         currentIndex = 0
         isVideoTransitioning = true
         videoSwitchCount++
@@ -623,6 +638,7 @@ class PlayerHost(
         }
         val insertAt = (currentIndex + 1).coerceIn(0, cleaned.size)
         cleaned.add(insertAt, item)
+        manualQueueIds += item.id
         queue = cleaned
         syncSnapshot()
     }
@@ -633,6 +649,7 @@ class PlayerHost(
             return
         }
         if (queue.any { it.id == item.id }) return
+        manualQueueIds += item.id
         queue = queue + item
         syncSnapshot()
     }
@@ -694,6 +711,8 @@ class PlayerHost(
     fun openPlaylist(items: List<VideoItem>, startIndex: Int = 0) {
         if (items.isEmpty()) return
         val safeIdx = startIndex.coerceIn(0, items.lastIndex)
+        isPlaylistQueue = true
+        manualQueueIds.clear()
         queue = items
         currentIndex = safeIdx
         isMinimized = false
@@ -1171,10 +1190,25 @@ class PlayerHost(
                     bundle = data
                     chapters = ChapterParser.parse(data.description, data.durationSec * 1000L)
                     isLoadingStream = false
-                    val existingIds = queue.map { it.id }.toSet()
-                    val fresh = data.related.filterNot { it.id in existingIds }.take(15)
-                    val updatedQueue = if (fresh.isNotEmpty()) queue + fresh else queue
-                    if (fresh.isNotEmpty()) queue = updatedQueue
+                    // Keep recommendations anchored to the CURRENTLY playing video (never stale earlier videos!)
+                    // while preserving explicit Playlists and user-queued Play next / Play last items.
+                    val updatedQueue = if (isPlaylistQueue) {
+                        queue
+                    } else {
+                        val manualTail = queue.drop(currentIndex + 1).filter { it.id in manualQueueIds && it.id != item.id }
+                        val manualIds = manualTail.map { it.id }.toSet()
+                        val freshRelated = data.related
+                            .filterNot { it.id == item.id || it.id in manualIds || TasteStore.isHiddenVideo(it) }
+                            .take(15)
+                        if (freshRelated.isNotEmpty()) {
+                            val nextQ = listOf(item) + manualTail + freshRelated
+                            currentIndex = 0
+                            queue = nextQ
+                            nextQ
+                        } else {
+                            queue
+                        }
+                    }
 
                     if (data.isLive && data.hlsUrl != null) {
                         val meta = MediaMetadata.Builder()

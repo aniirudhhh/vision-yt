@@ -77,6 +77,7 @@ fun LibraryScreen(
     onCleared: () -> Unit,
     onPlayVideo: (VideoItem) -> Unit,
     onPlayPlaylist: (List<VideoItem>, Int) -> Unit = { items, idx -> items.getOrNull(idx)?.let(onPlayVideo) },
+    onOpenPlaylist: ((String) -> Unit)? = null,
     onOpenChannel: (ChannelNavRequest) -> Unit = {},
     onMoreClick: (VideoItem) -> Unit = {},
 ) {
@@ -319,7 +320,10 @@ fun LibraryScreen(
                             items(profile.playlists, key = { "pl_${it.id}" }) { pl ->
                                 PlaylistSummaryRow(
                                     playlist = pl,
-                                    onOpen = { openedPlaylistId = pl.id },
+                                    onOpen = {
+                                        if (onOpenPlaylist != null) onOpenPlaylist(pl.id)
+                                        else openedPlaylistId = pl.id
+                                    },
                                     onDelete = { TasteStore.deletePlaylist(pl.id) },
                                 )
                             }

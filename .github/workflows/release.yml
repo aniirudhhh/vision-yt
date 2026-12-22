@@ -107,6 +107,12 @@ jobs:
             > **OnePlus / OxygenOS tip:** If scrolling feels capped at 60 Hz, check **Settings → Display & brightness → Screen refresh rate → App-specific refresh rate → VISION → 120 Hz**.
 
             ### Highlights
+            - Integrated Sentry error & stream-recovery monitoring (privacy-first, no PII, signed URLs scrubbed)
+            - New YouTube-style Player Settings gear sheet (Quality, Speed, Download, Ambient mode, SponsorBlock, Sleep timer, Chapters, Queue)
+            - Dedicated full-screen Playlist screen (Play all, Shuffle, Rename, Delete, Remove item)
+            - Cleaner player controls (Previous/Next replacing ±10s, direct Chapter chip below title, compact bottom sheets)
+            - Fixed Tech Review / 2:1 Univisium playback (`960p`/`1280p`/`1920p` streams) and smart recommendation queue chaining
+            - Home icon scrolls to top, Save opens playlist picker, and trimmed avatar menu
             - YouTube-style video options sheet (Play next/last, Watch Later, Save to playlist, Download, Share, Interested, Not interested, Don't recommend channel) wired into `LocalTasteEngine`
             - Local playlists (`Library → Playlists`) with Play all & Shuffle
             - Interactive Up Next queue (move up/down, remove, shuffle, Repeat off/all/one)

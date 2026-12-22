@@ -110,19 +110,19 @@ fun NuvioSheetActionRow(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 8.dp)
-            .heightIn(min = 56.dp)
+            .heightIn(min = 44.dp)
             .clip(RoundedCornerShape(NuvioRadius.lg))
             .background(if (selected) palette.accent.copy(alpha = 0.08f) else Color.Transparent)
             .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (icon != null) {
             Box(
                 modifier = Modifier
-                    .size(36.dp)
-                    .clip(RoundedCornerShape(NuvioRadius.lg))
+                    .size(30.dp)
+                    .clip(RoundedCornerShape(NuvioRadius.md))
                     .background(resolvedTint.copy(alpha = 0.14f)),
                 contentAlignment = Alignment.Center,
             ) {
@@ -130,14 +130,14 @@ fun NuvioSheetActionRow(
                     imageVector = icon,
                     contentDescription = null,
                     tint = resolvedTint,
-                    modifier = Modifier.size(20.dp),
+                    modifier = Modifier.size(17.dp),
                 )
             }
         }
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.bodyLarge,
+                style = MaterialTheme.typography.bodyMedium,
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                 color = palette.textPrimary,
                 maxLines = 1,
