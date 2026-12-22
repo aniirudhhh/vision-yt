@@ -82,6 +82,7 @@ In-app updates run automatically from v0.1.9 onward (Settings &rarr; About &rarr
 - Zero-login `LocalTasteEngine` with topic maturity gating, staleness rotation, time-of-day buckets, and impression suppression.
 - Dynamic YouTube filter pills loaded from `FEwhat_to_watch` with `All` pinned first.
 - Infinite scroll, pull-to-refresh, collapsing header, and frosted glass bottom navigation.
+- Full-length inline previews with a seek bar, plus a Home mini-player to continue unfinished videos after reopening the app.
 - Members-only videos filtered out from Home, chips, infinite scroll, Subscriptions, and Related feeds.
 - Preserved tab state across Home, Search, Subs, and Library with no reload on tab switch.
 - Live offline detection with a clear Home state, floating offline pill, auto-open Downloads, and auto-reload on reconnect.
