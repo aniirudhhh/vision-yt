@@ -85,6 +85,7 @@ private class OkHttpDownloader(private val client: OkHttpClient) : Downloader() 
 object YouTubeEngine {
     private const val TAG = "NuvioYTPlayer"
     private const val CACHE_TTL_MS = 90L * 1000L // 90s TTL (prevents stale signed googlevideo URLs expiring mid-playback)
+    private const val MAX_CACHED_STREAMS = 32
     private const val BOT_BLOCK_COOLDOWN_MS = 5L * 60L * 1000L // 5m cooldown for inline autoplay after LOGIN_REQUIRED
 
     @Volatile
@@ -186,6 +187,24 @@ object YouTubeEngine {
     private data class CachedBundle(val bundle: StreamBundle, val cachedAtMs: Long)
     private val streamCache = ConcurrentHashMap<String, CachedBundle>()
 
+    private fun cacheStream(videoId: String, bundle: StreamBundle) {
+        val now = System.currentTimeMillis()
+        streamCache[videoId] = CachedBundle(bundle, now)
+        if (streamCache.size <= MAX_CACHED_STREAMS) return
+
+        streamCache.entries.toList()
+            .filter { now - it.value.cachedAtMs >= CACHE_TTL_MS }
+            .forEach { streamCache.remove(it.key, it.value) }
+
+        val excess = streamCache.size - MAX_CACHED_STREAMS
+        if (excess > 0) {
+            streamCache.entries.toList()
+                .sortedBy { it.value.cachedAtMs }
+                .take(excess)
+                .forEach { streamCache.remove(it.key, it.value) }
+        }
+    }
+
     private val service: StreamingService by lazy {
         NewPipe.getService(ServiceList.YouTube.serviceId)
     }
@@ -249,7 +268,7 @@ object YouTubeEngine {
                 val rotated = fetchFallbackStreamBundle(videoId, normalizedExcluded)
                 if (rotated != null && (rotated.qualities.isNotEmpty() || rotated.hlsUrl != null)) {
                     if (!rotated.isLive && rotated.qualities.isNotEmpty()) {
-                        streamCache[videoId] = CachedBundle(rotated, System.currentTimeMillis())
+                        cacheStream(videoId, rotated)
                     }
                     return@withContext rotated
                 }
@@ -276,7 +295,7 @@ object YouTubeEngine {
                 )
                 if (fallback != null) {
                     if (!fallback.isLive && fallback.qualities.isNotEmpty()) {
-                        streamCache[videoId] = CachedBundle(fallback, System.currentTimeMillis())
+                        cacheStream(videoId, fallback)
                     }
                     return@withContext fallback
                 }
@@ -413,7 +432,7 @@ object YouTubeEngine {
                 val fallback = fetchFallbackStreamBundle(videoId, normalizedExcluded)
                 if (fallback != null && (fallback.qualities.isNotEmpty() || fallback.hlsUrl != null)) {
                     if (fallback.qualities.isNotEmpty()) {
-                        streamCache[videoId] = CachedBundle(fallback, System.currentTimeMillis())
+                        cacheStream(videoId, fallback)
                     }
                     return@withContext fallback
                 }
@@ -421,7 +440,7 @@ object YouTubeEngine {
 
             // Only cache valid VOD bundles
             if (!bundle.isLive && bundle.qualities.isNotEmpty()) {
-                streamCache[videoId] = CachedBundle(bundle, System.currentTimeMillis())
+                cacheStream(videoId, bundle)
             }
             bundle
         }

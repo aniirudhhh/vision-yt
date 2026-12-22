@@ -95,26 +95,24 @@ fun VideoFeedCard(
             if (previewOverlay != null) {
                 previewOverlay()
             }
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(8.dp)
-                    .clip(RoundedCornerShape(NuvioRadius.sm))
-                    .background(Color.Black.copy(alpha = 0.78f))
-                    .padding(horizontal = 6.dp, vertical = 2.dp),
-            ) {
-                Text(
-                    text = when {
-                        item.isLive -> "LIVE"
-                        !durationOverride.isNullOrBlank() -> durationOverride
-                        else -> formatDuration(item.durationSec)
-                    },
-                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
-                    color = if (item.isLive) palette.danger else Color.White,
-                )
+            if (durationOverride.isNullOrBlank()) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(8.dp)
+                        .clip(RoundedCornerShape(NuvioRadius.sm))
+                        .background(Color.Black.copy(alpha = 0.78f))
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
+                ) {
+                    Text(
+                        text = if (item.isLive) "LIVE" else formatDuration(item.durationSec),
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
+                        color = if (item.isLive) palette.danger else Color.White,
+                    )
+                }
             }
             val savedMs = TasteStore.getSavedPosition(item.id)
-            if (!item.isLive && item.durationSec > 0L && savedMs >= 5_000L) {
+            if (previewOverlay == null && !item.isLive && item.durationSec > 0L && savedMs >= 5_000L) {
                 val frac = (savedMs.toFloat() / (item.durationSec * 1000f)).coerceIn(0.03f, 1f)
                 Box(
                     modifier = Modifier

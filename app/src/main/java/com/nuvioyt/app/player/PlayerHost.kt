@@ -41,6 +41,7 @@ import com.nuvioyt.app.data.TasteStore
 import com.nuvioyt.app.data.VideoChapter
 import com.nuvioyt.app.data.VideoItem
 import com.nuvioyt.app.data.YouTubeEngine
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -48,6 +49,15 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.Request
+
+private suspend fun <T> runCatchingCancellable(block: suspend () -> T): Result<T> =
+    try {
+        Result.success(block())
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (error: Throwable) {
+        Result.failure(error)
+    }
 
 /**
  * Fails fast (zero retries) on auth/range HTTP rejections (403/404/410/416) so PlayerHost
@@ -122,15 +132,15 @@ class PlayerHost(
                         addAll(ClientGateTracker.gatedClients())
                         refusedClient?.takeIf { it.isNotBlank() }?.let { add(it.uppercase()) }
                     }
-                    val rotated = runCatching {
+                    val rotated = runCatchingCancellable {
                         YouTubeEngine.loadStreamData(videoId, forceRefresh = true, excludeClients = excluded)
                     }.getOrNull()
                     if (rotated != null && rotated.qualities.isNotEmpty()) rotated
-                    else runCatching {
+                    else runCatchingCancellable {
                         YouTubeEngine.loadStreamData(videoId, forceRefresh = true, excludeClients = emptySet())
                     }.getOrNull()
                 }
-                else -> runCatching {
+                else -> runCatchingCancellable {
                     YouTubeEngine.loadStreamData(videoId, forceRefresh = true, excludeClients = emptySet())
                 }.getOrNull()
             }
@@ -420,7 +430,7 @@ class PlayerHost(
             val result = if (readyWarm != null && refreshAttempts == 1) {
                 Result.success(readyWarm)
             } else {
-                runCatching {
+                runCatchingCancellable {
                     YouTubeEngine.loadStreamData(
                         videoId = item.id,
                         forceRefresh = true,
@@ -861,7 +871,7 @@ class PlayerHost(
         ) {
             prewarmedForVideoId = item.id
             prewarmJob = scope.launch {
-                runCatching {
+                runCatchingCancellable {
                     YouTubeEngine.loadStreamData(item.id, forceRefresh = true, excludeClients = emptySet())
                 }.onSuccess { fresh ->
                     if (currentItem?.id == item.id && fresh.qualities.isNotEmpty()) {
@@ -903,11 +913,7 @@ class PlayerHost(
     }
 
     fun close() {
-        currentItem?.let { item ->
-            if (!item.isLive) {
-                TasteStore.recordPosition(item.id, exoPlayer.currentPosition, durationMs)
-            }
-        }
+        persistCurrentPosition()
         loadJob?.cancel()
         stallWatchdogJob?.cancel()
         prewarmJob?.cancel()
@@ -943,6 +949,7 @@ class PlayerHost(
     }
 
     fun dispose() {
+        persistCurrentPosition()
         syncSnapshot()
         loadJob?.cancel()
         stallWatchdogJob?.cancel()
@@ -952,6 +959,22 @@ class PlayerHost(
         sponsorNoticeJob?.cancel()
         sleepTimerJob?.cancel()
         exoPlayer.removeListener(playerListener)
+    }
+
+    private fun persistCurrentPosition() {
+        val item = currentItem ?: return
+        val currentBundle = bundle ?: return
+        if (item.isLive || currentBundle.isLive || currentBundle.videoId != item.id) return
+
+        val duration = exoPlayer.duration.takeIf { it > 0L }
+            ?: (currentBundle.durationSec.takeIf { it > 0L } ?: item.durationSec) * 1000L
+        if (duration > 0L) {
+            TasteStore.recordPosition(
+                videoId = item.id,
+                posMs = exoPlayer.currentPosition.coerceAtLeast(0L),
+                durationMs = duration,
+            )
+        }
     }
 
     fun playOption(opt: QualityOption, startPosMs: Long = 0L, stage: Int = 0) {
@@ -1215,7 +1238,7 @@ class PlayerHost(
         }
 
         loadJob = scope.launch {
-            runCatching { YouTubeEngine.loadStreamData(item.id) }
+            runCatchingCancellable { YouTubeEngine.loadStreamData(item.id) }
                 .onSuccess { data ->
                     if (currentItem?.id != item.id) return@onSuccess
                     bundle = data

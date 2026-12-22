@@ -25,6 +25,7 @@ import com.nuvioyt.app.data.NetworkMonitor
 import com.nuvioyt.app.data.NetworkType
 import com.nuvioyt.app.data.VideoItem
 import com.nuvioyt.app.data.YouTubeEngine
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -143,7 +144,14 @@ class FeedPreviewController(
 
         override fun onPlaybackStateChanged(playbackState: Int) {
             if (playbackState == Player.STATE_ENDED) {
-                previewPositionMs = 0L
+                val player = _exoPlayer
+                val duration = player?.duration?.takeIf { it > 0L } ?: previewDurationMs
+                if (duration > 0L) {
+                    previewDurationMs = duration
+                    previewPositionMs = duration
+                } else {
+                    previewPositionMs = player?.currentPosition?.coerceAtLeast(0L) ?: previewPositionMs
+                }
                 stopProgressTicker()
             }
         }
@@ -195,7 +203,7 @@ class FeedPreviewController(
             .build()
             .apply {
                 volume = if (isMuted) 0f else 1f
-                repeatMode = Player.REPEAT_MODE_ONE
+                repeatMode = Player.REPEAT_MODE_OFF
                 playWhenReady = false
                 addListener(listener)
             }
@@ -229,9 +237,17 @@ class FeedPreviewController(
         stop(clearActiveId = false)
         activeVideoId = item.id
         isFirstFrameRendered = false
+        previewDurationMs = (item.durationSec * 1000L).coerceAtLeast(0L)
 
         loadJob = scope.launch {
-            val bundle = runCatching { YouTubeEngine.loadStreamData(item.id) }.getOrNull()
+            val bundle = try {
+                YouTubeEngine.loadStreamData(item.id)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Log.d("VisionPreview", "Inline preview extraction failed: ${error.message}")
+                null
+            }
             if (activeVideoId != item.id) return@launch
             if (bundle == null || bundle.isLive || bundle.qualities.isEmpty()) {
                 stop()
@@ -270,6 +286,15 @@ class FeedPreviewController(
 
     fun pause() {
         _exoPlayer?.playWhenReady = false
+    }
+
+    fun seekTo(positionMs: Long) {
+        val player = _exoPlayer ?: return
+        val duration = player.duration.takeIf { it > 0L } ?: previewDurationMs
+        if (duration <= 0L) return
+        val target = positionMs.coerceIn(0L, duration)
+        player.seekTo(target)
+        previewPositionMs = target
     }
 
     fun stop(clearActiveId: Boolean = true) {
