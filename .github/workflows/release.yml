@@ -13,6 +13,9 @@ jobs:
   release:
     name: Build Release APK
     runs-on: ubuntu-latest
+    env:
+      SUPABASE_URL: https://bvtdoryxytwipvtpdcmy.supabase.co
+      SUPABASE_PUBLISHABLE_KEY: sb_publishable_RGCw6rT_uTtnq7v6uTfQYg_CXs97Y0F
 
     steps:
       - name: Checkout repository
@@ -92,9 +95,13 @@ jobs:
             ${{ steps.apk.outputs.apk_full }}
           name: VISION ${{ github.ref_name }}
           generate_release_notes: true
-          make_latest: 'true'
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          make_latest: ${{ !contains(github.ref_name, '-') }}
           body: |
             ## VISION ${{ github.ref_name }}
+
+            ### Beta testing: Watch Party
+            Open a video, select **More > Watch Party**, then create a room or join with its code. Anonymous sign-in and the Watch Party SQL setup are required. Install this APK manually; beta releases are excluded from the in-app stable updater.
 
             Native Android YouTube client built with Jetpack Compose, Media3 ExoPlayer, Hugeicons, and on-device NewPipeExtractor.
 

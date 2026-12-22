@@ -142,6 +142,7 @@ import com.nuvioyt.app.data.RelatedVideosClient
 import com.nuvioyt.app.data.SubscribedChannel
 import com.nuvioyt.app.data.TasteStore
 import com.nuvioyt.app.data.VideoItem
+import com.nuvioyt.app.data.party.PartyRepository
 import com.nuvioyt.app.data.formatDuration
 import com.nuvioyt.app.data.formatSubscribers
 import com.nuvioyt.app.data.formatViews
@@ -280,6 +281,7 @@ fun PlayerScreen(
 
     // Modal sheets & lyrics panel
     val appSettings by AppSettingsStore.state.collectAsState()
+    val partyState by PartyRepository.state.collectAsState()
     var showQualitySheet by remember { mutableStateOf(false) }
     var showSpeedSheet by remember { mutableStateOf(false) }
     var showQueueSheet by remember { mutableStateOf(false) }
@@ -290,6 +292,7 @@ fun PlayerScreen(
     var showPlayerSettingsSheet by remember { mutableStateOf(false) }
     var showSavePlaylistSheet by remember { mutableStateOf(false) }
     var showVideoMoreSheet by remember { mutableStateOf(false) }
+    var showWatchPartySheet by remember { mutableStateOf(false) }
     val tasteProfile by TasteStore.profileFlow.collectAsState()
     val completedDownloads by DownloadStore.completed.collectAsState()
     val activeDownloads by DownloadStore.active.collectAsState()
@@ -1840,6 +1843,16 @@ fun PlayerScreen(
                         showCommentsSheet = true
                     },
                 )
+                PlayerSettingsRow(
+                    icon = VisionIcons.Account,
+                    label = "Watch Party",
+                    value = partyState.session?.let { "Room ${it.room.code}" }.orEmpty(),
+                    accentValue = partyState.session != null,
+                    onClick = {
+                        showVideoMoreSheet = false
+                        showWatchPartySheet = true
+                    },
+                )
                 if (appSettings.showLyricsButton) {
                     PlayerSettingsRow(
                         icon = VisionIcons.Lyrics,
@@ -1891,6 +1904,37 @@ fun PlayerScreen(
         SaveToPlaylistSheet(
             video = currentItem,
             onDismiss = { showSavePlaylistSheet = false },
+        )
+    }
+
+    if (showWatchPartySheet) {
+        WatchPartySheet(
+            state = partyState,
+            isConfigured = PartyRepository.isConfigured,
+            initialDisplayName = appSettings.partyDisplayName,
+            onDismiss = { showWatchPartySheet = false },
+            onCreate = { displayName ->
+                val cleanName = displayName.trim()
+                AppSettingsStore.update { it.copy(partyDisplayName = cleanName) }
+                scope.launch { PartyRepository.create(cleanName, currentItem, host) }
+            },
+            onJoin = { code, displayName ->
+                val cleanName = displayName.trim()
+                AppSettingsStore.update { it.copy(partyDisplayName = cleanName) }
+                scope.launch { PartyRepository.join(code, cleanName, host) }
+            },
+            onLeave = { scope.launch { PartyRepository.leave() } },
+            onShare = { code ->
+                val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_SUBJECT, "Watch Party: ${currentItem.title}")
+                    putExtra(
+                        Intent.EXTRA_TEXT,
+                        "Join my Nuvio Watch Party with code $code.\n${currentItem.title}\nhttps://youtu.be/${currentItem.id}",
+                    )
+                }
+                context.startActivity(Intent.createChooser(sendIntent, "Share Watch Party"))
+            },
         )
     }
 

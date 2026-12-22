@@ -88,6 +88,7 @@ data class AppSettings(
     val fullscreenSwipeGestures: Boolean = true,
     val holdTo2xSpeed: Boolean = true,
     val controlsHideMs: Long = 3500L,
+    val partyDisplayName: String = "",
 ) {
     val preset: AccentPreset get() = AccentPreset.fromKey(accentKey)
     val autoplayMode: AutoplayMode get() = AutoplayMode.fromKey(autoplayModeKey)

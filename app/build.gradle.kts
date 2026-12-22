@@ -1,4 +1,23 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import java.util.Properties
+
+val localProperties = Properties().apply {
+    val propertiesFile = rootProject.file("local.properties")
+    if (propertiesFile.exists()) {
+        propertiesFile.inputStream().use { load(it) }
+    }
+}
+fun buildConfigString(value: String): String =
+    "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+
+val supabaseUrl = localProperties.getProperty("supabase.url")
+    ?.trim()
+    ?.takeIf { it.isNotEmpty() }
+    ?: System.getenv("SUPABASE_URL").orEmpty().trim()
+val supabasePublishableKey = localProperties.getProperty("supabase.publishableKey")
+    ?.trim()
+    ?.takeIf { it.isNotEmpty() }
+    ?: System.getenv("SUPABASE_PUBLISHABLE_KEY").orEmpty().trim()
 
 plugins {
     id("com.android.application")
@@ -14,8 +33,10 @@ android {
         applicationId = "com.nuvioyt.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 26
-        versionName = "0.2.8"
+        versionCode = 27
+        versionName = "0.2.9-beta.1"
+        buildConfigField("String", "SUPABASE_URL", buildConfigString(supabaseUrl))
+        buildConfigField("String", "SUPABASE_PUBLISHABLE_KEY", buildConfigString(supabasePublishableKey))
     }
 
     val releaseKeystorePath = System.getenv("RELEASE_KEYSTORE_PATH")
@@ -121,6 +142,12 @@ dependencies {
 
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.10.0")
+
+    implementation("io.github.jan-tennert.supabase:auth-kt:3.4.1")
+    implementation("io.github.jan-tennert.supabase:postgrest-kt:3.4.1")
+    implementation("io.github.jan-tennert.supabase:realtime-kt:3.4.1")
+    implementation("io.ktor:ktor-client-okhttp:3.4.1")
+    implementation("io.ktor:ktor-client-websockets:3.4.1")
 
     // Crash & error monitoring (explicitly initialized in NuvioYTApp with PII disabled)
     implementation("io.sentry:sentry-android:8.69.0")
