@@ -1683,6 +1683,35 @@ fun PlayerScreen(
                         }
                     }
 
+                    AnimatedVisibility(
+                        visible = host.isResumingFromSavedPosition &&
+                            host.durationMs > 0L &&
+                            host.positionMs < host.durationMs * 0.94f,
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(7.dp),
+                        enter = fadeIn(tween(180)) + slideInVertically(tween(180)) { -it / 3 },
+                        exit = fadeOut(tween(120)),
+                    ) {
+                        Text(
+                            text = "CONTINUE WATCHING",
+                            color = Color.White,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold,
+                            ),
+                            maxLines = 1,
+                            modifier = Modifier
+                                .background(Color.Black.copy(alpha = 0.68f), RoundedCornerShape(999.dp))
+                                .border(
+                                    0.75.dp,
+                                    Color.White.copy(alpha = 0.18f),
+                                    RoundedCornerShape(999.dp),
+                                )
+                                .padding(horizontal = 7.dp, vertical = 4.dp),
+                        )
+                    }
+
                     // Top-right close X button
                     Box(
                         modifier = Modifier

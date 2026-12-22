@@ -172,6 +172,8 @@ class PlayerHost(
         private set
     var positionMs by mutableLongStateOf(0L)
         private set
+    var isResumingFromSavedPosition by mutableStateOf(false)
+        private set
     var durationMs by mutableLongStateOf(0L)
         private set
     var bufferedMs by mutableLongStateOf(0L)
@@ -213,6 +215,7 @@ class PlayerHost(
     private var isPlaylistQueue by mutableStateOf(false)
     private var isRecovering by mutableStateOf(false)
     private var lastSavedPosMs: Long = 0L
+    private var pauseUntilUserStarts = false
     private var loadJob: Job? = null
     private var stallWatchdogJob: Job? = null
     private var prewarmJob: Job? = null
@@ -351,7 +354,7 @@ class PlayerHost(
                 when (repeatMode) {
                     VisionRepeatMode.ONE -> {
                         exoPlayer.seekTo(0L)
-                        exoPlayer.playWhenReady = true
+                        exoPlayer.playWhenReady = !pauseUntilUserStarts
                         return
                     }
                     VisionRepeatMode.ALL -> {
@@ -470,7 +473,7 @@ class PlayerHost(
                     exoPlayer.prepare()
                     if (pos > 0L) exoPlayer.seekTo(pos)
                     exoPlayer.volume = 1f
-                    exoPlayer.playWhenReady = true
+                    exoPlayer.playWhenReady = !pauseUntilUserStarts
                     return@onSuccess
                 }
                 val targetOpt = pickQualityAfterRefresh(
@@ -593,6 +596,12 @@ class PlayerHost(
             positionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
             durationMs = exoPlayer.duration.takeIf { it > 0L } ?: (currentItem?.durationSec ?: 0L) * 1000L
             bufferedMs = exoPlayer.bufferedPosition.coerceAtLeast(0L)
+            isResumingFromSavedPosition = currentItem?.let {
+                positionMs >= 5_000L &&
+                    durationMs > 0L &&
+                    positionMs < durationMs - 10_000L &&
+                    positionMs.toFloat() / durationMs.toFloat() < 0.94f
+            } == true
             isVideoTransitioning = false
         }
     }
@@ -613,9 +622,14 @@ class PlayerHost(
         }
     }
 
-    fun openVideo(item: VideoItem) {
+    fun openVideo(
+        item: VideoItem,
+        startMinimized: Boolean = false,
+        startPaused: Boolean = false,
+    ) {
         val existingIdx = queue.indexOfFirst { it.id == item.id }
-        isMinimized = false
+        isMinimized = startMinimized
+        pauseUntilUserStarts = startPaused
         if (currentItem?.id == item.id) {
             // Same video already loaded — just expand back up with zero reload!
             return
@@ -766,6 +780,7 @@ class PlayerHost(
             currentItem?.let { TasteStore.recordPosition(it.id, exoPlayer.currentPosition, durationMs) }
             exoPlayer.pause()
         } else {
+            pauseUntilUserStarts = false
             exoPlayer.play()
         }
     }
@@ -1061,7 +1076,7 @@ class PlayerHost(
         if (startPosMs > 0L) exoPlayer.seekTo(startPosMs)
         exoPlayer.volume = 1f
         exoPlayer.playbackParameters = PlaybackParameters(playbackSpeed)
-        exoPlayer.playWhenReady = true
+        exoPlayer.playWhenReady = !pauseUntilUserStarts
     }
 
     /**
@@ -1122,6 +1137,7 @@ class PlayerHost(
         sponsorNoticeJob?.cancel()
         sleepTimerJob?.cancel()
         sleepTimerRemainingSec = 0
+        isResumingFromSavedPosition = false
         sponsorSegments = emptyList()
         chapters = emptyList()
         sponsorNotice = null
@@ -1215,6 +1231,7 @@ class PlayerHost(
             val durMs = durSec * 1000L
             val resumeMs = if (saved >= 5_000L && durMs > 0L && saved < durMs - 10_000L) saved else 0L
             lastSavedPosMs = resumeMs
+            isResumingFromSavedPosition = resumeMs > 0L
 
             PlayerBridge.ensureServiceStarted(context)
             syncSnapshot()
@@ -1224,7 +1241,7 @@ class PlayerHost(
             if (resumeMs > 0L) exoPlayer.seekTo(resumeMs)
             exoPlayer.volume = 1f
             exoPlayer.playbackParameters = PlaybackParameters(playbackSpeed)
-            exoPlayer.playWhenReady = true
+            exoPlayer.playWhenReady = !pauseUntilUserStarts
             return
         }
 
@@ -1282,7 +1299,7 @@ class PlayerHost(
                         exoPlayer.setMediaSource(hls)
                         exoPlayer.prepare()
                         exoPlayer.volume = 1f
-                        exoPlayer.playWhenReady = true
+                        exoPlayer.playWhenReady = !pauseUntilUserStarts
                     } else {
                         val prefs = AppSettingsStore.current
                         val preferredHeight = prefs.defaultQualityHeight
@@ -1299,6 +1316,7 @@ class PlayerHost(
                                 if (saved >= 5_000L && durMs > 0L && saved < durMs - 10_000L) saved else 0L
                             } else 0L
                             lastSavedPosMs = resumeMs
+                            isResumingFromSavedPosition = resumeMs > 0L
                             playOption(initial, startPosMs = resumeMs)
                         } else {
                             isBuffering = false

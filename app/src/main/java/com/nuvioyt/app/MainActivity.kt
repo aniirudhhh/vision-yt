@@ -195,7 +195,18 @@ private fun NuvioYTAppRoot(isInPip: Boolean) {
             onLibraryChanged = { libraryRefreshToken++ },
         )
     }
-
+    val tasteProfile by TasteStore.profileFlow.collectAsState()
+    val continueWatching = remember(tasteProfile.history, tasteProfile.watchPositions) {
+        tasteProfile.history.firstOrNull { item ->
+            val savedMs = tasteProfile.watchPositions[item.id] ?: 0L
+            val durationMs = item.durationSec * 1000L
+            !item.isLive &&
+                durationMs > 0L &&
+                savedMs >= 5_000L &&
+                savedMs < durationMs - 10_000L &&
+                savedMs.toFloat() / durationMs.toFloat() < 0.94f
+        }
+    }
     DisposableEffect(playerHost) {
         onDispose { playerHost.dispose() }
     }
@@ -230,6 +241,11 @@ private fun NuvioYTAppRoot(isInPip: Boolean) {
 
     LaunchedEffect(Unit) {
         loadFeeds()
+        if (!playerHost.hasActiveVideo) {
+            continueWatching?.let { item ->
+                playerHost.openVideo(item, startMinimized = true, startPaused = true)
+            }
+        }
         delay(650L)
         if (!NetworkMonitor.refresh() && !didAutoJumpOffline && DownloadStore.completed.value.isNotEmpty()) {
             didAutoJumpOffline = true

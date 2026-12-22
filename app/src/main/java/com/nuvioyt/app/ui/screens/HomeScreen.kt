@@ -2,10 +2,13 @@ package com.nuvioyt.app.ui.screens
 
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -30,8 +33,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -62,6 +63,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -86,7 +88,6 @@ import com.nuvioyt.app.data.NetworkMonitor
 import com.nuvioyt.app.data.TasteStore
 import com.nuvioyt.app.data.VideoItem
 import com.nuvioyt.app.data.YouTubeMusicArt
-import com.nuvioyt.app.data.formatDuration
 import com.nuvioyt.app.player.FeedAutoplayPolicy
 import com.nuvioyt.app.player.FeedPreviewController
 import com.nuvioyt.app.player.VisibleFeedCard
@@ -132,7 +133,6 @@ fun HomeScreen(
     val listState = rememberLazyListState()
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
-    var dismissedContinueVideoId by remember { mutableStateOf<String?>(null) }
 
     val previewController = remember {
         FeedPreviewController(
@@ -142,18 +142,6 @@ fun HomeScreen(
         )
     }
 
-    val continueWatching = remember(tasteProfile.history, tasteProfile.watchPositions) {
-        tasteProfile.history.firstOrNull { item ->
-            val savedMs = tasteProfile.watchPositions[item.id] ?: 0L
-            val durationMs = item.durationSec * 1000L
-            !item.isLive &&
-                durationMs > 0L &&
-                savedMs >= 5_000L &&
-                savedMs < durationMs - 10_000L &&
-                savedMs.toFloat() / durationMs.toFloat() < 0.94f
-        }
-    }
-    val continuePositionMs = continueWatching?.let { tasteProfile.watchPositions[it.id] ?: 0L } ?: 0L
     var isAppForeground by remember { mutableStateOf(true) }
 
     DisposableEffect(lifecycleOwner) {
@@ -648,32 +636,61 @@ fun HomeScreen(
                                                 } else {
                                                     previewController.previewPositionMs
                                                 }
-                                                Slider(
-                                                    value = (displayedPosition.toFloat() / durationMs.toFloat())
-                                                        .coerceIn(0f, 1f),
-                                                    onValueChange = { fraction ->
-                                                        isSeeking = true
-                                                        seekPositionMs = (fraction * durationMs)
-                                                            .toLong()
-                                                            .coerceIn(0L, durationMs)
-                                                    },
-                                                    onValueChangeFinished = {
-                                                        if (isSeeking) previewController.seekTo(seekPositionMs)
-                                                        isSeeking = false
-                                                    },
-                                                    colors = SliderDefaults.colors(
-                                                        thumbColor = Color.White,
-                                                        activeTrackColor = palette.accent,
-                                                        inactiveTrackColor = Color.White.copy(alpha = 0.42f),
-                                                        activeTickColor = Color.Transparent,
-                                                        inactiveTickColor = Color.Transparent,
-                                                    ),
+                                                val progress = (displayedPosition.toFloat() / durationMs.toFloat())
+                                                    .coerceIn(0f, 1f)
+                                                val seekTrackHeight by animateDpAsState(
+                                                    targetValue = if (isSeeking) 4.dp else 2.dp,
+                                                    animationSpec = tween(120),
+                                                )
+                                                fun positionAt(x: Float, width: Int): Long {
+                                                    if (width <= 0) return 0L
+                                                    val fraction = (x / width).coerceIn(0f, 1f)
+                                                    return (fraction * durationMs).toLong().coerceIn(0L, durationMs)
+                                                }
+                                                Box(
                                                     modifier = Modifier
                                                         .align(Alignment.BottomCenter)
                                                         .fillMaxWidth()
-                                                        .padding(horizontal = 8.dp)
-                                                        .height(28.dp),
-                                                )
+                                                        .height(18.dp)
+                                                        .pointerInput(durationMs) {
+                                                            detectTapGestures { offset ->
+                                                                val target = positionAt(offset.x, size.width)
+                                                                seekPositionMs = target
+                                                                previewController.seekTo(target)
+                                                            }
+                                                        }
+                                                        .pointerInput(durationMs) {
+                                                            detectDragGestures(
+                                                                onDragStart = { offset ->
+                                                                    isSeeking = true
+                                                                    seekPositionMs = positionAt(offset.x, size.width)
+                                                                },
+                                                                onDrag = { change, _ ->
+                                                                    change.consume()
+                                                                    seekPositionMs = positionAt(change.position.x, size.width)
+                                                                },
+                                                                onDragEnd = {
+                                                                    previewController.seekTo(seekPositionMs)
+                                                                    isSeeking = false
+                                                                },
+                                                                onDragCancel = { isSeeking = false },
+                                                            )
+                                                        },
+                                                    contentAlignment = Alignment.BottomStart,
+                                                ) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .height(seekTrackHeight)
+                                                            .background(Color.White.copy(alpha = 0.42f)),
+                                                    )
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth(progress)
+                                                            .height(seekTrackHeight)
+                                                            .background(palette.accent),
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -746,132 +763,6 @@ fun HomeScreen(
             }
         }
 
-        if (isAutoplayEligible && continueWatching != null &&
-            dismissedContinueVideoId != continueWatching.id
-        ) {
-            ContinueWatchingMiniPlayer(
-                item = continueWatching,
-                positionMs = continuePositionMs,
-                onContinue = { onPlayVideo(continueWatching) },
-                onDismiss = { dismissedContinueVideoId = continueWatching.id },
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(horizontal = 16.dp, vertical = 92.dp),
-            )
-        }
-    }
-}
-
-@Composable
-private fun ContinueWatchingMiniPlayer(
-    item: VideoItem,
-    positionMs: Long,
-    onContinue: () -> Unit,
-    onDismiss: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val palette = MaterialTheme.nuvioPalette
-    val shape = RoundedCornerShape(NuvioRadius.lg)
-    val durationMs = item.durationSec * 1000L
-    val progress = if (durationMs > 0L) {
-        (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
-    } else {
-        0f
-    }
-
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = shape,
-        color = palette.surfaceCard,
-        border = androidx.compose.foundation.BorderStroke(0.75.dp, palette.borderStrong),
-    ) {
-        Row(
-            modifier = Modifier.padding(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(shape)
-                    .clickable(onClick = onContinue)
-                    .padding(4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                AsyncImage(
-                    model = item.thumbnail,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .size(width = 72.dp, height = 48.dp)
-                        .clip(RoundedCornerShape(NuvioRadius.md)),
-                )
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(3.dp),
-                ) {
-                    Text(
-                        text = "Continue watching",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = palette.accent,
-                        maxLines = 1,
-                    )
-                    Text(
-                        text = item.title,
-                        style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = palette.textPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(3.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(palette.borderDefault),
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth(progress)
-                                    .height(3.dp)
-                                    .background(palette.accent),
-                            )
-                        }
-                        Text(
-                            text = formatDuration(positionMs / 1000L),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = palette.textMuted,
-                            maxLines = 1,
-                        )
-                    }
-                }
-                Icon(
-                    imageVector = VisionIcons.Play,
-                    contentDescription = "Continue watching ${item.title}",
-                    tint = palette.accent,
-                    modifier = Modifier.size(20.dp),
-                )
-            }
-            Box(
-                modifier = Modifier
-                    .size(32.dp)
-                    .clip(CircleShape)
-                    .clickable(onClick = onDismiss),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = VisionIcons.Close,
-                    contentDescription = "Dismiss continue watching",
-                    tint = palette.textMuted,
-                    modifier = Modifier.size(16.dp),
-                )
-            }
-        }
     }
 }
 
