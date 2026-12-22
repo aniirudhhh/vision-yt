@@ -39,6 +39,26 @@ enum class AccentPreset(
     }
 }
 
+enum class AutoplayMode(val key: String, val label: String, val description: String) {
+    ALWAYS_ON("always_on", "Always on", "Autoplay feed previews on Wi-Fi and mobile data"),
+    WIFI_ONLY("wifi_only", "Wi-Fi only", "Autoplay only when connected to Wi-Fi"),
+    MOBILE_ONLY("mobile_only", "Mobile data only", "Autoplay only when using cellular data"),
+    OFF("off", "Off", "Never autoplay videos in the Home feed");
+
+    companion object {
+        fun fromKey(key: String): AutoplayMode = entries.firstOrNull { it.key == key } ?: WIFI_ONLY
+    }
+}
+
+enum class AutoplaySound(val key: String, val label: String, val description: String) {
+    MUTED("muted", "Always muted", "Start inline feed previews muted"),
+    SOUND_ON("sound_on", "Sound on", "Start inline feed previews with sound");
+
+    companion object {
+        fun fromKey(key: String): AutoplaySound = entries.firstOrNull { it.key == key } ?: MUTED
+    }
+}
+
 @Serializable
 data class AppSettings(
     // Appearance (default = NuvioMobile's real White monochrome theme)
@@ -52,6 +72,8 @@ data class AppSettings(
     val useCookieFeed: Boolean = true,
     val useSquareMusicHero: Boolean = true,
     val skipShortsInFeed: Boolean = true,
+    val autoplayModeKey: String = AutoplayMode.WIFI_ONLY.key,
+    val autoplaySoundKey: String = AutoplaySound.MUTED.key,
     // Playback
     val defaultQualityHeight: Int = 1080,
     val preferH264: Boolean = true,
@@ -68,6 +90,8 @@ data class AppSettings(
     val controlsHideMs: Long = 3500L,
 ) {
     val preset: AccentPreset get() = AccentPreset.fromKey(accentKey)
+    val autoplayMode: AutoplayMode get() = AutoplayMode.fromKey(autoplayModeKey)
+    val autoplaySound: AutoplaySound get() = AutoplaySound.fromKey(autoplaySoundKey)
     val accentColor: Color get() = preset.color
     val backgroundColor: Color get() = if (amoledBlack) Color.Black else Color(preset.bgHex)
 }

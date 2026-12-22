@@ -306,6 +306,13 @@ private fun NuvioYTAppRoot(isInPip: Boolean) {
                                 feeds = feeds,
                                 isLoading = isLoadingFeeds,
                                 scrollToTopToken = homeScrollToTopToken,
+                                isAutoplayEligible = isActive &&
+                                    !isInPip &&
+                                    !showSettings &&
+                                    !showYouTubeLogin &&
+                                    activeChannel == null &&
+                                    activePlaylistId == null &&
+                                    !playerHost.hasActiveVideo,
                                 onRefresh = { loadFeeds(isRefresh = true) },
                                 onProfileClick = { showProfileModal = true },
                                 onPlayVideo = { playerHost.openVideo(it) },

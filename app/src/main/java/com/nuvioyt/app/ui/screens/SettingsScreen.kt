@@ -62,6 +62,8 @@ import com.nuvioyt.app.data.AccentPreset
 import com.nuvioyt.app.data.AppSettings
 import com.nuvioyt.app.data.AppSettingsStore
 import com.nuvioyt.app.data.AppUpdater
+import com.nuvioyt.app.data.AutoplayMode
+import com.nuvioyt.app.data.AutoplaySound
 import com.nuvioyt.app.data.TasteStore
 import com.nuvioyt.app.data.UpdateState
 import com.nuvioyt.app.data.YouTubeCookieStore
@@ -538,6 +540,57 @@ private fun HomeFeedSubPage(
                         onFeedSourceChanged()
                     },
                 )
+            }
+        }
+
+        item {
+            SettingsSectionLabel("Video Autoplay")
+            Spacer(Modifier.height(8.dp))
+            SettingsCard {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = settings.autoplayMode.description,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = palette.textMuted,
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        AutoplayMode.entries.forEach { mode ->
+                            NuvioChip(
+                                label = mode.label,
+                                selected = settings.autoplayMode == mode,
+                                onClick = { AppSettingsStore.update { it.copy(autoplayModeKey = mode.key) } },
+                            )
+                        }
+                    }
+                }
+                SettingsDividerFull()
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Autoplay Sound",
+                        style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                        color = palette.textPrimary,
+                    )
+                    Text(
+                        text = settings.autoplaySound.description,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = palette.textMuted,
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        AutoplaySound.entries.forEach { sound ->
+                            NuvioChip(
+                                label = sound.label,
+                                selected = settings.autoplaySound == sound,
+                                onClick = { AppSettingsStore.update { it.copy(autoplaySoundKey = sound.key) } },
+                            )
+                        }
+                    }
+                }
             }
         }
 

@@ -59,6 +59,8 @@ import me.rerere.hugeicons.stroke.Touch01
 import me.rerere.hugeicons.stroke.User
 import me.rerere.hugeicons.stroke.UserBlock01
 import me.rerere.hugeicons.stroke.UserCircle02
+import me.rerere.hugeicons.stroke.VolumeHigh
+import me.rerere.hugeicons.stroke.VolumeOff
 import me.rerere.hugeicons.stroke.WifiOff01
 
 /**
@@ -128,4 +130,6 @@ object VisionIcons {
     val NotInterested: ImageVector get() = HugeIcons.CancelCircle
     val BlockChannel: ImageVector get() = HugeIcons.UserBlock01
     val Chapters: ImageVector get() = HugeIcons.ListView
+    val VolumeOn: ImageVector get() = HugeIcons.VolumeHigh
+    val VolumeOff: ImageVector get() = HugeIcons.VolumeOff
 }

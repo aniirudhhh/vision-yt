@@ -50,6 +50,7 @@ fun VideoFeedCard(
     modifier: Modifier = Modifier,
     onChannelClick: (() -> Unit)? = null,
     onMoreClick: (() -> Unit)? = null,
+    previewOverlay: (@Composable () -> Unit)? = null,
 ) {
     val palette = MaterialTheme.nuvioPalette
     val settings by AppSettingsStore.state.collectAsState()
@@ -90,6 +91,9 @@ fun VideoFeedCard(
                 },
                 modifier = Modifier.fillMaxSize(),
             )
+            if (previewOverlay != null) {
+                previewOverlay()
+            }
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)

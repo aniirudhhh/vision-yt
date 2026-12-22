@@ -35,6 +35,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
 import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
@@ -43,6 +44,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -64,14 +66,24 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.PlayerView
 import coil3.compose.AsyncImage
 import com.nuvioyt.app.data.AppSettingsStore
 import com.nuvioyt.app.data.ChannelNavRequest
 import com.nuvioyt.app.data.HomeChip
 import com.nuvioyt.app.data.InnerTubeFeedClient
+import com.nuvioyt.app.data.NetworkMonitor
 import com.nuvioyt.app.data.TasteStore
 import com.nuvioyt.app.data.VideoItem
 import com.nuvioyt.app.data.YouTubeMusicArt
+import com.nuvioyt.app.player.FeedAutoplayPolicy
+import com.nuvioyt.app.player.FeedPreviewController
+import com.nuvioyt.app.player.VisibleFeedCard
 import com.nuvioyt.app.ui.components.SmartCropResult
 import com.nuvioyt.app.ui.components.SmartThumbnailAnalyzer
 import com.nuvioyt.app.ui.components.VideoFeedCard
@@ -79,6 +91,7 @@ import com.nuvioyt.app.ui.components.VisionIcons
 import com.nuvioyt.app.ui.components.VisionWordmark
 import com.nuvioyt.app.ui.nuvio.theme.NuvioRadius
 import com.nuvioyt.app.ui.nuvio.theme.NuvioSurfaceEdge
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import com.nuvioyt.app.ui.nuvio.theme.nuvioPalette
@@ -97,6 +110,7 @@ fun HomeScreen(
     feeds: TasteStore.FeedData?,
     isLoading: Boolean,
     scrollToTopToken: Int = 0,
+    isAutoplayEligible: Boolean = true,
     onRefresh: () -> Unit,
     onProfileClick: () -> Unit,
     onPlayVideo: (VideoItem) -> Unit,
@@ -105,9 +119,58 @@ fun HomeScreen(
 ) {
     val settings by AppSettingsStore.state.collectAsState()
     val tasteProfile by TasteStore.profileFlow.collectAsState()
+    val networkType by NetworkMonitor.networkType.collectAsState()
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val palette = MaterialTheme.nuvioPalette
     val listState = rememberLazyListState()
     val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+
+    val previewController = remember {
+        FeedPreviewController(
+            context = context.applicationContext,
+            scope = scope,
+            initialSound = AppSettingsStore.current.autoplaySound,
+        )
+    }
+    var isAppForeground by remember { mutableStateOf(true) }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> isAppForeground = true
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
+                    isAppForeground = false
+                    previewController.stop()
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            previewController.release()
+        }
+    }
+
+    LaunchedEffect(settings.autoplaySound) {
+        previewController.applySoundPreference(settings.autoplaySound)
+    }
+
+    val canAutoplayNow = FeedAutoplayPolicy.canAutoplay(
+        mode = settings.autoplayMode,
+        network = networkType,
+        isHomeActive = isAutoplayEligible,
+        isAppForeground = isAppForeground,
+        isFullPlayerActive = !isAutoplayEligible,
+    )
+
+    LaunchedEffect(canAutoplayNow) {
+        if (!canAutoplayNow) {
+            previewController.stop()
+        }
+    }
 
     LaunchedEffect(scrollToTopToken) {
         if (scrollToTopToken > 0) {
@@ -203,6 +266,47 @@ fun HomeScreen(
         raw.filterNot {
             it.id in notInt || (it.author.isNotBlank() && it.author.lowercase() in blocked)
         }
+    }
+
+    // Track most-visible eligible feed card with a 400ms dwell debounce so fast scrolling never wastes bandwidth
+    LaunchedEffect(canAutoplayNow, listState, feedVideos) {
+        if (!canAutoplayNow || feedVideos.isEmpty()) {
+            previewController.stop()
+            return@LaunchedEffect
+        }
+        val byKey = feedVideos.associateBy { "${activeChip?.id ?: "all"}_${it.id}" }
+        snapshotFlow {
+            val info = listState.layoutInfo
+            val vh = info.viewportEndOffset - info.viewportStartOffset
+            val visibleCards = info.visibleItemsInfo.mapNotNull { itemInfo ->
+                val vid = byKey[itemInfo.key as? String] ?: return@mapNotNull null
+                if (vid.isLive) return@mapNotNull null
+                VisibleFeedCard(
+                    videoId = vid.id,
+                    topPx = itemInfo.offset,
+                    bottomPx = itemInfo.offset + itemInfo.size,
+                )
+            }
+            FeedAutoplayPolicy.pickMostVisibleVideoId(visibleCards, vh)
+        }
+            .distinctUntilChanged()
+            .collect { targetId ->
+                if (targetId == null) {
+                    previewController.stop()
+                } else {
+                    delay(400L)
+                    if (!canAutoplayNow) {
+                        previewController.stop()
+                        return@collect
+                    }
+                    val item = feedVideos.firstOrNull { it.id == targetId }
+                    if (item != null) {
+                        previewController.playPreview(item)
+                    } else {
+                        previewController.stop()
+                    }
+                }
+            }
     }
 
     // YouTube-style infinite scroll: automatically load the next continuation page near the bottom
@@ -448,10 +552,15 @@ fun HomeScreen(
                         }
                     } else {
                         items(feedVideos, key = { "${activeChip?.id ?: "all"}_${it.id}" }) { item ->
+                            val isPreviewingThis = canAutoplayNow && previewController.activeVideoId == item.id
                             VideoFeedCard(
                                 item = item,
-                                onClick = { onPlayVideo(item) },
+                                onClick = {
+                                    previewController.stop()
+                                    onPlayVideo(item)
+                                },
                                 onChannelClick = {
+                                    previewController.stop()
                                     onOpenChannel(
                                         ChannelNavRequest(
                                             name = item.author,
@@ -461,6 +570,49 @@ fun HomeScreen(
                                     )
                                 },
                                 onMoreClick = { onMoreClick(item) },
+                                previewOverlay = if (isPreviewingThis) {
+                                    {
+                                        Box(modifier = Modifier.fillMaxSize()) {
+                                            AndroidView(
+                                                factory = { ctx ->
+                                                    PlayerView(ctx).apply {
+                                                        useController = false
+                                                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                                                        setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)
+                                                        player = previewController.getOrCreatePlayer()
+                                                    }
+                                                },
+                                                update = { view ->
+                                                    val p = previewController.getOrCreatePlayer()
+                                                    if (view.player !== p) view.player = p
+                                                },
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .graphicsLayer {
+                                                        alpha = if (previewController.isFirstFrameRendered) 1f else 0f
+                                                    },
+                                            )
+                                            // Minimal Mute / Unmute speaker button (top-right, stops click from opening player)
+                                            Box(
+                                                modifier = Modifier
+                                                    .align(Alignment.TopEnd)
+                                                    .padding(8.dp)
+                                                    .size(32.dp)
+                                                    .clip(CircleShape)
+                                                    .background(Color.Black.copy(alpha = 0.65f))
+                                                    .clickable { previewController.toggleMute() },
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (previewController.isMuted) VisionIcons.VolumeOff else VisionIcons.VolumeOn,
+                                                    contentDescription = if (previewController.isMuted) "Unmute preview" else "Mute preview",
+                                                    tint = Color.White,
+                                                    modifier = Modifier.size(16.dp),
+                                                )
+                                            }
+                                        }
+                                    }
+                                } else null,
                                 modifier = Modifier.animateItem(
                                     fadeInSpec = tween(220),
                                     fadeOutSpec = tween(140),
