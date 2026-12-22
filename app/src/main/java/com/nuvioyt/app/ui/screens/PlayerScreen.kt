@@ -1091,7 +1091,7 @@ fun PlayerScreen(
                                                 contentAlignment = Alignment.Center,
                                             ) {
                                                 Icon(
-                                                    imageVector = VisionIcons.ThumbUp,
+                                                    imageVector = if (host.reaction == 1) VisionIcons.ThumbUpFilled else VisionIcons.ThumbUp,
                                                     contentDescription = "Like",
                                                     tint = if (host.reaction == 1) palette.accent else palette.textPrimary,
                                                     modifier = Modifier.size(20.dp),
@@ -1111,7 +1111,7 @@ fun PlayerScreen(
                                             contentAlignment = Alignment.Center,
                                         ) {
                                             Icon(
-                                                imageVector = VisionIcons.ThumbDown,
+                                                imageVector = if (host.reaction == -1) VisionIcons.ThumbDownFilled else VisionIcons.ThumbDown,
                                                 contentDescription = "Dislike",
                                                 tint = if (host.reaction == -1) palette.accent else palette.textPrimary,
                                                 modifier = Modifier.size(20.dp),
@@ -1155,10 +1155,18 @@ fun PlayerScreen(
                                     }
                                 }
                             }
+                        }
+                    }
 
-                            // 4. Filter pills row (no "Related" label, exact same squircle style as Like/Dislike pills)
-                            Spacer(Modifier.height(14.dp))
-                            val pillShape = remember { RoundedCornerShape(NuvioRadius.lg) }
+                    // 4. Sticky YouTube-style filter pills row pinned cleanly under video seam on scroll
+                    stickyHeader(key = "related_pills_sticky") {
+                        val pillShape = remember { RoundedCornerShape(NuvioRadius.lg) }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(palette.background)
+                                .padding(top = 10.dp, bottom = 8.dp),
+                        ) {
                             LazyRow(
                                 contentPadding = PaddingValues(horizontal = 16.dp),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1189,7 +1197,6 @@ fun PlayerScreen(
                                     }
                                 }
                             }
-                            Spacer(Modifier.height(4.dp))
                         }
                     }
 

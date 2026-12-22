@@ -14,8 +14,8 @@ android {
         applicationId = "com.nuvioyt.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 22
-        versionName = "0.2.4"
+        versionCode = 23
+        versionName = "0.2.5"
     }
 
     val releaseKeystorePath = System.getenv("RELEASE_KEYSTORE_PATH")

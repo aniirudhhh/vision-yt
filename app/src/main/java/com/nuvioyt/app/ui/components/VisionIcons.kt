@@ -1,6 +1,10 @@
 package com.nuvioyt.app.ui.components
 
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
+import androidx.compose.ui.unit.dp
 import me.rerere.hugeicons.HugeIcons
 import me.rerere.hugeicons.stroke.ArrowDown01
 import me.rerere.hugeicons.stroke.ArrowExpand02
@@ -103,6 +107,76 @@ object VisionIcons {
 
     val ThumbUp: ImageVector get() = HugeIcons.ThumbsUp
     val ThumbDown: ImageVector get() = HugeIcons.ThumbsDown
+    val ThumbUpFilled: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "ThumbUpFilled",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f,
+        ).apply {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(2f, 20f)
+                horizontalLineTo(5f)
+                verticalLineTo(10f)
+                horizontalLineTo(2f)
+                verticalLineTo(20f)
+                close()
+                moveTo(22f, 11f)
+                curveTo(22f, 9.9f, 21.1f, 9f, 20f, 9f)
+                horizontalLineTo(13.69f)
+                lineTo(14.64f, 4.43f)
+                lineTo(14.67f, 4.11f)
+                curveTo(14.67f, 3.7f, 14.5f, 3.32f, 14.23f, 3.05f)
+                lineTo(13.17f, 2f)
+                lineTo(6.59f, 8.59f)
+                curveTo(6.22f, 8.95f, 6f, 9.45f, 6f, 10f)
+                verticalLineTo(19f)
+                curveTo(6f, 20.1f, 6.9f, 21f, 8f, 21f)
+                horizontalLineTo(17f)
+                curveTo(17.83f, 21f, 18.54f, 20.5f, 18.84f, 19.78f)
+                lineTo(21.86f, 12.73f)
+                curveTo(21.95f, 12.5f, 22f, 12.26f, 22f, 12f)
+                verticalLineTo(11f)
+                close()
+            }
+        }.build()
+    }
+    val ThumbDownFilled: ImageVector by lazy {
+        ImageVector.Builder(
+            name = "ThumbDownFilled",
+            defaultWidth = 24.dp,
+            defaultHeight = 24.dp,
+            viewportWidth = 24f,
+            viewportHeight = 24f,
+        ).apply {
+            path(fill = SolidColor(Color.Black)) {
+                moveTo(22f, 4f)
+                horizontalLineTo(19f)
+                verticalLineTo(14f)
+                horizontalLineTo(22f)
+                verticalLineTo(4f)
+                close()
+                moveTo(2f, 13f)
+                curveTo(2f, 14.1f, 2.9f, 15f, 4f, 15f)
+                horizontalLineTo(10.31f)
+                lineTo(9.36f, 19.57f)
+                lineTo(9.33f, 19.89f)
+                curveTo(9.33f, 20.3f, 9.5f, 20.68f, 9.77f, 20.95f)
+                lineTo(10.83f, 22f)
+                lineTo(17.41f, 15.41f)
+                curveTo(17.78f, 15.05f, 18f, 14.55f, 18f, 14f)
+                verticalLineTo(5f)
+                curveTo(18f, 3.9f, 17.1f, 3f, 16f, 3f)
+                horizontalLineTo(7f)
+                curveTo(6.17f, 3f, 5.46f, 3.5f, 5.16f, 4.22f)
+                lineTo(2.14f, 11.27f)
+                curveTo(2.05f, 11.5f, 2f, 11.74f, 2f, 12f)
+                verticalLineTo(13f)
+                close()
+            }
+        }.build()
+    }
     val Heart: ImageVector get() = HugeIcons.Favourite
     val Share: ImageVector get() = HugeIcons.Share01
 

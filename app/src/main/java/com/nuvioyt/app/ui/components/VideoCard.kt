@@ -50,6 +50,7 @@ fun VideoFeedCard(
     modifier: Modifier = Modifier,
     onChannelClick: (() -> Unit)? = null,
     onMoreClick: (() -> Unit)? = null,
+    durationOverride: String? = null,
     previewOverlay: (@Composable () -> Unit)? = null,
 ) {
     val palette = MaterialTheme.nuvioPalette
@@ -103,7 +104,11 @@ fun VideoFeedCard(
                     .padding(horizontal = 6.dp, vertical = 2.dp),
             ) {
                 Text(
-                    text = if (item.isLive) "LIVE" else formatDuration(item.durationSec),
+                    text = when {
+                        item.isLive -> "LIVE"
+                        !durationOverride.isNullOrBlank() -> durationOverride
+                        else -> formatDuration(item.durationSec)
+                    },
                     style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.5.sp),
                     color = if (item.isLive) palette.danger else Color.White,
                 )

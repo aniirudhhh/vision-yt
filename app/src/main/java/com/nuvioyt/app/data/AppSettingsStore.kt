@@ -40,7 +40,7 @@ enum class AccentPreset(
 }
 
 enum class AutoplayMode(val key: String, val label: String, val description: String) {
-    ALWAYS_ON("always_on", "Always on", "Autoplay feed previews on Wi-Fi and mobile data"),
+    ALWAYS_ON("always_on", "Both Wi-Fi and mobile data", "Autoplay feed previews on Wi-Fi and mobile data"),
     WIFI_ONLY("wifi_only", "Wi-Fi only", "Autoplay only when connected to Wi-Fi"),
     MOBILE_ONLY("mobile_only", "Mobile data only", "Autoplay only when using cellular data"),
     OFF("off", "Off", "Never autoplay videos in the Home feed");

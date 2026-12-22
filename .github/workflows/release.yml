@@ -107,7 +107,9 @@ jobs:
             > **OnePlus / OxygenOS tip:** If scrolling feels capped at 60 Hz, check **Settings → Display & brightness → Screen refresh rate → App-specific refresh rate → VISION → 120 Hz**.
 
             ### Highlights
-            - YouTube-style inline Home feed autoplay with single shared ExoPlayer, mute/unmute toggle, and Video Autoplay / Sound settings (Always on, Wi-Fi only, Mobile data only, Off)
+            - Sticky YouTube-style filter pills on the player screen (pins beneath video seam on scroll)
+            - Filled Like & Dislike icons when active + live countdown timestamp on inline Home autoplay previews
+            - Updated autoplay label to "Both Wi-Fi and mobile data"
             - Inline chapter label next to playback time (`00:18 / 05:16 · Intro ›`)
             - Minimal player controls (runtime moved left, redundant Quality/Speed/Download moved into Settings gear, quick Chapters icon)
             - Redesigned compact, scrollable Player Settings sheet (landscape-safe width, clean hairline groups, crisp On/Off pills)

@@ -553,8 +553,17 @@ fun HomeScreen(
                     } else {
                         items(feedVideos, key = { "${activeChip?.id ?: "all"}_${it.id}" }) { item ->
                             val isPreviewingThis = canAutoplayNow && previewController.activeVideoId == item.id
+                            val liveTimestamp = if (isPreviewingThis && previewController.isFirstFrameRendered) {
+                                FeedAutoplayPolicy.formatPreviewTimestamp(
+                                    isPlaying = true,
+                                    positionMs = previewController.previewPositionMs,
+                                    durationMs = previewController.previewDurationMs,
+                                    fallbackDurationSec = item.durationSec,
+                                )
+                            } else null
                             VideoFeedCard(
                                 item = item,
+                                durationOverride = liveTimestamp,
                                 onClick = {
                                     previewController.stop()
                                     onPlayVideo(item)

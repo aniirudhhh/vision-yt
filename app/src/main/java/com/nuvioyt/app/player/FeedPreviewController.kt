@@ -5,6 +5,7 @@ import android.util.Log
 import androidx.annotation.OptIn
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.media3.common.AudioAttributes
@@ -26,6 +27,8 @@ import com.nuvioyt.app.data.VideoItem
 import com.nuvioyt.app.data.YouTubeEngine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 data class VisibleFeedCard(
@@ -77,6 +80,29 @@ object FeedAutoplayPolicy {
         }
         return bestId
     }
+
+    /** Formats live remaining countdown while previewing, restoring static duration when stopped/ended. */
+    fun formatPreviewTimestamp(
+        isPlaying: Boolean,
+        positionMs: Long,
+        durationMs: Long,
+        fallbackDurationSec: Long,
+    ): String {
+        val totalMs = if (durationMs > 0L) durationMs else fallbackDurationSec * 1000L
+        if (!isPlaying || totalMs <= 0L) {
+            return formatSec(fallbackDurationSec)
+        }
+        val remainingSec = ((totalMs - positionMs).coerceAtLeast(0L) + 500L) / 1000L
+        return if (remainingSec <= 0L) formatSec(fallbackDurationSec) else formatSec(remainingSec)
+    }
+
+    private fun formatSec(sec: Long): String {
+        if (sec <= 0L) return "0:00"
+        val h = sec / 3600L
+        val m = (sec % 3600L) / 60L
+        val s = sec % 60L
+        return if (h > 0L) String.format("%d:%02d:%02d", h, m, s) else String.format("%d:%02d", m, s)
+    }
 }
 
 /**
@@ -95,6 +121,7 @@ class FeedPreviewController(
 ) {
     private var _exoPlayer: ExoPlayer? = null
     private var loadJob: Job? = null
+    private var progressJob: Job? = null
     private val dataSourceFactory = OkHttpDataSource.Factory(YouTubeEngine.mediaHttpClient)
 
     var activeVideoId by mutableStateOf<String?>(null)
@@ -103,16 +130,48 @@ class FeedPreviewController(
         private set
     var isMuted by mutableStateOf(initialSound == AutoplaySound.MUTED)
         private set
+    var previewPositionMs by mutableLongStateOf(0L)
+        private set
+    var previewDurationMs by mutableLongStateOf(0L)
+        private set
 
     private val listener = object : Player.Listener {
         override fun onRenderedFirstFrame() {
             isFirstFrameRendered = true
+            startProgressTicker()
+        }
+
+        override fun onPlaybackStateChanged(playbackState: Int) {
+            if (playbackState == Player.STATE_ENDED) {
+                previewPositionMs = 0L
+                stopProgressTicker()
+            }
         }
 
         override fun onPlayerError(error: PlaybackException) {
             Log.d("VisionPreview", "Inline preview stopped on error: ${error.errorCodeName}")
             stop()
         }
+    }
+
+    private fun startProgressTicker() {
+        if (progressJob?.isActive == true) return
+        progressJob = scope.launch {
+            while (isActive && activeVideoId != null) {
+                val p = _exoPlayer
+                if (p != null && p.isPlaying) {
+                    previewPositionMs = p.currentPosition.coerceAtLeast(0L)
+                    val d = p.duration
+                    if (d > 0L) previewDurationMs = d
+                }
+                delay(400L)
+            }
+        }
+    }
+
+    private fun stopProgressTicker() {
+        progressJob?.cancel()
+        progressJob = null
     }
 
     fun getOrCreatePlayer(): ExoPlayer {
@@ -211,7 +270,10 @@ class FeedPreviewController(
     fun stop(clearActiveId: Boolean = true) {
         loadJob?.cancel()
         loadJob = null
+        stopProgressTicker()
         isFirstFrameRendered = false
+        previewPositionMs = 0L
+        previewDurationMs = 0L
         _exoPlayer?.let { p ->
             p.playWhenReady = false
             p.stop()

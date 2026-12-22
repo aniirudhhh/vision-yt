@@ -116,4 +116,53 @@ class FeedAutoplayTest {
         assertNull(FeedAutoplayPolicy.pickMostVisibleVideoId(emptyList(), viewportHeight = 900))
         assertNull(FeedAutoplayPolicy.pickMostVisibleVideoId(cards, viewportHeight = 0))
     }
+
+    @Test
+    fun formatPreviewTimestampShowsLiveCountdownAndRestoresDuration() {
+        // Actively playing 12s into a 3m00s (180s) video -> 2:48 remaining
+        assertEquals(
+            "2:48",
+            FeedAutoplayPolicy.formatPreviewTimestamp(
+                isPlaying = true,
+                positionMs = 12_000L,
+                durationMs = 180_000L,
+                fallbackDurationSec = 180L,
+            ),
+        )
+        // Stopped/paused restores static duration
+        assertEquals(
+            "3:00",
+            FeedAutoplayPolicy.formatPreviewTimestamp(
+                isPlaying = false,
+                positionMs = 45_000L,
+                durationMs = 180_000L,
+                fallbackDurationSec = 180L,
+            ),
+        )
+        // Reached end restores static duration
+        assertEquals(
+            "3:00",
+            FeedAutoplayPolicy.formatPreviewTimestamp(
+                isPlaying = true,
+                positionMs = 180_000L,
+                durationMs = 180_000L,
+                fallbackDurationSec = 180L,
+            ),
+        )
+        // Supports hour-long videos
+        assertEquals(
+            "1:00:00",
+            FeedAutoplayPolicy.formatPreviewTimestamp(
+                isPlaying = true,
+                positionMs = 60_000L,
+                durationMs = 3_660_000L,
+                fallbackDurationSec = 3_660L,
+            ),
+        )
+    }
+
+    @Test
+    fun autoplayAlwaysOnLabelMatchesBothNetworks() {
+        assertEquals("Both Wi-Fi and mobile data", AutoplayMode.ALWAYS_ON.label)
+    }
 }
