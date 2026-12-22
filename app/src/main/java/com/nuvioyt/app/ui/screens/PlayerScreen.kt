@@ -401,6 +401,13 @@ fun PlayerScreen(
         }
     }
     val anySheetOpen = showQualitySheet || showSpeedSheet || showQueueSheet
+    val currentChapterTitle = remember(host.chapters, host.positionMs) {
+        if (host.chapters.isEmpty()) null
+        else {
+            val idx = ChapterParser.currentChapterIndex(host.chapters, host.positionMs).coerceAtLeast(0)
+            host.chapters.getOrNull(idx)?.title
+        }
+    }
 
     fun bumpInteraction() {
         interactionTick++
@@ -737,6 +744,7 @@ fun PlayerScreen(
                     isFullscreen = true,
                     isDownloaded = completedDownloads.any { it.video.id == currentItem.id },
                     hasChapters = host.chapters.isNotEmpty(),
+                    currentChapterTitle = currentChapterTitle,
                     hasNext = host.hasNext,
                     showRemainingTime = showRemainingTime,
                     showControls = controlsVisible,
@@ -1148,62 +1156,6 @@ fun PlayerScreen(
                                 }
                             }
 
-                            // Direct Chapter chip right below the row (one tap, no scrolling!)
-                            if (host.chapters.isNotEmpty()) {
-                                Spacer(Modifier.height(10.dp))
-                                val chIdx = ChapterParser.currentChapterIndex(host.chapters, host.positionMs).coerceAtLeast(0)
-                                val activeCh = host.chapters[chIdx]
-                                Surface(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 16.dp)
-                                        .clip(RoundedCornerShape(NuvioRadius.lg))
-                                        .clickable { showChaptersSheet = true },
-                                    shape = RoundedCornerShape(NuvioRadius.lg),
-                                    color = palette.surface,
-                                    border = BorderStroke(0.5.dp, palette.borderSubtle),
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    ) {
-                                        Icon(
-                                            imageVector = VisionIcons.Chapters,
-                                            contentDescription = null,
-                                            tint = palette.accent,
-                                            modifier = Modifier.size(15.dp),
-                                        )
-                                        Text(
-                                            text = formatDuration(activeCh.startMs / 1000L),
-                                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                            color = palette.accent,
-                                        )
-                                        Text(
-                                            text = activeCh.title,
-                                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                                            color = palette.textPrimary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f),
-                                        )
-                                        Text(
-                                            text = "${chIdx + 1}/${host.chapters.size}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = palette.textMuted,
-                                        )
-                                        Icon(
-                                            imageVector = VisionIcons.ChevronRight,
-                                            contentDescription = null,
-                                            tint = palette.textMuted,
-                                            modifier = Modifier.size(15.dp),
-                                        )
-                                    }
-                                }
-                            }
-
                             // 4. Filter pills row (no "Related" label, exact same squircle style as Like/Dislike pills)
                             Spacer(Modifier.height(14.dp))
                             val pillShape = remember { RoundedCornerShape(NuvioRadius.lg) }
@@ -1575,6 +1527,7 @@ fun PlayerScreen(
                                 showRemainingTime = showRemainingTime,
                                 isDownloaded = completedDownloads.any { it.video.id == currentItem.id },
                                 hasChapters = host.chapters.isNotEmpty(),
+                                currentChapterTitle = currentChapterTitle,
                                 showControls = controlsVisible,
                                 onInteraction = ::bumpInteraction,
                                 onBack = { requestMinimize() },

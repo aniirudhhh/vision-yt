@@ -175,6 +175,7 @@ internal fun NuvioPlayerControlsShell(
     isSaved: Boolean,
     isDownloaded: Boolean = false,
     hasChapters: Boolean = false,
+    currentChapterTitle: String? = null,
     isFullscreen: Boolean,
     hasNext: Boolean,
     showRemainingTime: Boolean,
@@ -487,44 +488,73 @@ internal fun NuvioPlayerControlsShell(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        // Playback runtime moved to left side for clean visual balance
-                        Box(
+                        // Playback runtime + inline YouTube-style current chapter (`00:18 / 05:16 • Intro ›`)
+                        Row(
                             modifier = Modifier
-                                .height(if (isFullscreen) 40.dp else 34.dp)
-                                .widthIn(min = 48.dp)
-                                .clickable(
-                                    role = Role.Button,
-                                    onClick = {
-                                        onRuntimeClick()
-                                        onInteraction()
-                                    },
-                                )
-                                .padding(end = 6.dp),
-                            contentAlignment = Alignment.CenterStart,
+                                .weight(1f)
+                                .height(if (isFullscreen) 40.dp else 34.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(
-                                text = if (isLive) "LIVE" else formatPlayerRuntime(displayedPositionMs, durationMs, showRemainingTime),
-                                color = Color.White.copy(alpha = 0.94f),
-                                fontSize = if (isFullscreen) 13.sp else 12.sp,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1,
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .clickable(
+                                        role = Role.Button,
+                                        onClick = {
+                                            onRuntimeClick()
+                                            onInteraction()
+                                        },
+                                    )
+                                    .padding(vertical = 6.dp),
+                                contentAlignment = Alignment.CenterStart,
+                            ) {
+                                Text(
+                                    text = if (isLive) "LIVE" else formatPlayerRuntime(displayedPositionMs, durationMs, showRemainingTime),
+                                    color = Color.White.copy(alpha = 0.94f),
+                                    fontSize = if (isFullscreen) 13.sp else 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                )
+                            }
+                            if (hasChapters && !currentChapterTitle.isNullOrBlank() && onChaptersClick != null) {
+                                Text(
+                                    text = " · ",
+                                    color = Color.White.copy(alpha = 0.6f),
+                                    fontSize = if (isFullscreen) 13.sp else 12.sp,
+                                )
+                                Row(
+                                    modifier = Modifier
+                                        .weight(1f, fill = false)
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .clickable(
+                                            role = Role.Button,
+                                            onClick = {
+                                                onInteraction()
+                                                onChaptersClick()
+                                            },
+                                        )
+                                        .padding(horizontal = 4.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    Text(
+                                        text = currentChapterTitle,
+                                        color = Color.White.copy(alpha = 0.92f),
+                                        fontSize = if (isFullscreen) 13.sp else 12.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false),
+                                    )
+                                    Icon(
+                                        imageVector = VisionIcons.ChevronRight,
+                                        contentDescription = "Open chapters",
+                                        tint = Color.White.copy(alpha = 0.8f),
+                                        modifier = Modifier.size(if (isFullscreen) 16.dp else 14.dp),
+                                    )
+                                }
+                            }
                         }
 
-                        Spacer(Modifier.weight(1f))
-
-                        if (hasChapters && onChaptersClick != null) {
-                            NuvioPlayerActionIcon(
-                                icon = VisionIcons.Chapters,
-                                description = "Chapters",
-                                iconSize = if (isFullscreen) 21.dp else 19.dp,
-                                buttonSize = if (isFullscreen) 40.dp else 34.dp,
-                                onClick = {
-                                    onInteraction()
-                                    onChaptersClick()
-                                },
-                            )
-                        }
                         if (isFullscreen) {
                             NuvioPlayerActionIcon(
                                 icon = VisionIcons.AspectRatio,
