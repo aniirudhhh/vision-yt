@@ -735,6 +735,7 @@ fun PlayerScreen(
                     isSaved = host.isSaved,
                     isFullscreen = true,
                     isDownloaded = completedDownloads.any { it.video.id == currentItem.id },
+                    hasChapters = host.chapters.isNotEmpty(),
                     hasNext = host.hasNext,
                     showRemainingTime = showRemainingTime,
                     showControls = controlsVisible,
@@ -751,6 +752,7 @@ fun PlayerScreen(
                     onSkipPrevious = { host.skipPrevious() },
                     onSkipNext = { host.skipNext() },
                     onSettingsClick = { showPlayerSettingsSheet = true },
+                    onChaptersClick = { showChaptersSheet = true },
                     onQualityClick = { showQualitySheet = true },
                     onSpeedClick = { showSpeedSheet = true },
                     onDownloadClick = { showDownloadSheet = true },
@@ -1592,6 +1594,7 @@ fun PlayerScreen(
                                 hasNext = host.hasNext,
                                 showRemainingTime = showRemainingTime,
                                 isDownloaded = completedDownloads.any { it.video.id == currentItem.id },
+                                hasChapters = host.chapters.isNotEmpty(),
                                 showControls = controlsVisible,
                                 onInteraction = ::bumpInteraction,
                                 onBack = { requestMinimize() },
@@ -1606,6 +1609,7 @@ fun PlayerScreen(
                                 onSkipPrevious = { host.skipPrevious() },
                                 onSkipNext = { host.skipNext() },
                                 onSettingsClick = { showPlayerSettingsSheet = true },
+                                onChaptersClick = { showChaptersSheet = true },
                                 onQualityClick = { showQualitySheet = true },
                                 onSpeedClick = { showSpeedSheet = true },
                                 onDownloadClick = { showDownloadSheet = true },
@@ -1840,6 +1844,7 @@ fun PlayerScreen(
     if (showPlayerSettingsSheet) {
         val isDl = completedDownloads.any { it.video.id == currentItem.id }
         val activeDl = activeDownloads[currentItem.id]
+        val sheetMaxH = if (isLandscape) (configuration.screenHeightDp.dp - 28.dp).coerceAtLeast(180.dp) else 460.dp
         NuvioFloatingBottomSheet(
             onDismissRequest = { showPlayerSettingsSheet = false },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
@@ -1847,95 +1852,117 @@ fun PlayerScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 4.dp, bottom = 10.dp),
+                    .heightIn(max = sheetMaxH)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
-                NuvioSheetActionRow(
-                    title = "Quality",
-                    subtitle = host.selectedQuality?.let { "${it.label} · ${it.codecHint}" } ?: "Auto",
+                Text(
+                    text = "Settings",
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = palette.textPrimary,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                )
+
+                // Group 1: Playback controls
+                PlayerSettingsRow(
                     icon = VisionIcons.Quality,
-                    showChevron = true,
+                    label = "Quality",
+                    value = host.selectedQuality?.let { "${it.label}" } ?: "Auto",
                     onClick = {
                         showPlayerSettingsSheet = false
                         showQualitySheet = true
                     },
                 )
-                NuvioSheetActionRow(
-                    title = "Playback speed",
-                    subtitle = formatSpeedLabel(host.playbackSpeed),
+                PlayerSettingsRow(
                     icon = VisionIcons.Speed,
-                    showChevron = true,
+                    label = "Playback speed",
+                    value = formatSpeedLabel(host.playbackSpeed),
                     onClick = {
                         showPlayerSettingsSheet = false
                         showSpeedSheet = true
                     },
                 )
                 if (host.bundle?.isLive != true) {
-                    NuvioSheetActionRow(
-                        title = if (isDl) "Downloaded offline" else "Download",
-                        subtitle = when {
-                            activeDl != null && activeDl.error == null ->
-                                activeDl.progress?.let { "Downloading · ${(it * 100f).toInt()}%" } ?: "Downloading…"
-                            isDl -> "Saved inside VISION"
-                            else -> "Audio only or 360p–4K"
-                        },
+                    PlayerSettingsRow(
                         icon = if (isDl) VisionIcons.Check else VisionIcons.Download,
-                        showChevron = true,
+                        label = if (isDl) "Downloaded" else "Download",
+                        value = when {
+                            activeDl != null && activeDl.error == null ->
+                                activeDl.progress?.let { "${(it * 100f).toInt()}%" } ?: "…"
+                            isDl -> "Offline"
+                            else -> ""
+                        },
+                        accentValue = isDl,
                         onClick = {
                             showPlayerSettingsSheet = false
                             showDownloadSheet = true
                         },
                     )
                 }
-                NuvioSheetActionRow(
-                    title = "Ambient mode",
-                    subtitle = if (appSettings.ambientMode) "On" else "Off",
-                    icon = VisionIcons.Palette,
-                    selected = appSettings.ambientMode,
-                    onClick = {
-                        AppSettingsStore.update { it.copy(ambientMode = !it.ambientMode) }
-                    },
-                )
-                NuvioSheetActionRow(
-                    title = "SponsorBlock",
-                    subtitle = if (appSettings.sponsorBlockEnabled) "On · Auto-skip enabled" else "Off",
-                    icon = VisionIcons.Feed,
-                    selected = appSettings.sponsorBlockEnabled,
-                    onClick = {
-                        AppSettingsStore.update { it.copy(sponsorBlockEnabled = !it.sponsorBlockEnabled) }
-                    },
-                )
-                NuvioSheetActionRow(
-                    title = "Sleep timer",
-                    subtitle = if (host.sleepTimerRemainingSec == 0) "Off" else host.sleepTimerLabel,
+                PlayerSettingsRow(
                     icon = VisionIcons.History,
-                    showChevron = true,
+                    label = "Sleep timer",
+                    value = if (host.sleepTimerRemainingSec == 0) "Off" else host.sleepTimerLabel,
+                    accentValue = host.sleepTimerRemainingSec != 0,
                     onClick = {
                         showPlayerSettingsSheet = false
                         showSleepTimerSheet = true
                     },
                 )
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 6.dp, vertical = 4.dp)
+                        .height(0.5.dp)
+                        .background(palette.borderSubtle),
+                )
+
+                // Group 2: Clean On/Off toggles (no heavy highlight slabs!)
+                PlayerSettingsToggleRow(
+                    icon = VisionIcons.Palette,
+                    label = "Ambient mode",
+                    checked = appSettings.ambientMode,
+                    onToggle = { AppSettingsStore.update { it.copy(ambientMode = !it.ambientMode) } },
+                )
+                PlayerSettingsToggleRow(
+                    icon = VisionIcons.Feed,
+                    label = "SponsorBlock",
+                    checked = appSettings.sponsorBlockEnabled,
+                    onToggle = { AppSettingsStore.update { it.copy(sponsorBlockEnabled = !it.sponsorBlockEnabled) } },
+                )
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 6.dp, vertical = 4.dp)
+                        .height(0.5.dp)
+                        .background(palette.borderSubtle),
+                )
+
+                // Group 3: Navigation
                 if (host.chapters.isNotEmpty()) {
-                    NuvioSheetActionRow(
-                        title = "Chapters",
-                        subtitle = "${host.chapters.size} chapters",
+                    PlayerSettingsRow(
                         icon = VisionIcons.Chapters,
-                        showChevron = true,
+                        label = "Chapters",
+                        value = "${host.chapters.size}",
                         onClick = {
                             showPlayerSettingsSheet = false
                             showChaptersSheet = true
                         },
                     )
                 }
-                NuvioSheetActionRow(
-                    title = "Up Next queue",
-                    subtitle = "${host.queue.size} videos · ${host.repeatMode.label}",
+                PlayerSettingsRow(
                     icon = VisionIcons.Playlist,
-                    showChevron = true,
+                    label = "Up Next queue",
+                    value = "${host.queue.size}",
                     onClick = {
                         showPlayerSettingsSheet = false
                         showQueueSheet = true
                     },
                 )
+                Spacer(Modifier.height(2.dp))
             }
         }
     }
@@ -2412,6 +2439,104 @@ private fun VideoDescriptionSheet(
                 }
             }
             Spacer(Modifier.height(10.dp))
+        }
+    }
+}
+
+@Composable
+private fun PlayerSettingsRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    value: String,
+    accentValue: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val palette = MaterialTheme.nuvioPalette
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 42.dp)
+            .clip(RoundedCornerShape(NuvioRadius.lg))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = palette.textSecondary,
+            modifier = Modifier.size(19.dp),
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+            color = palette.textPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        if (value.isNotBlank()) {
+            Text(
+                text = value,
+                style = MaterialTheme.typography.labelMedium,
+                color = if (accentValue) palette.accent else palette.textMuted,
+                maxLines = 1,
+            )
+        }
+        Icon(
+            imageVector = VisionIcons.ChevronRight,
+            contentDescription = null,
+            tint = palette.textMuted,
+            modifier = Modifier.size(16.dp),
+        )
+    }
+}
+
+@Composable
+private fun PlayerSettingsToggleRow(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    checked: Boolean,
+    onToggle: () -> Unit,
+) {
+    val palette = MaterialTheme.nuvioPalette
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 42.dp)
+            .clip(RoundedCornerShape(NuvioRadius.lg))
+            .clickable(onClick = onToggle)
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = palette.textSecondary,
+            modifier = Modifier.size(19.dp),
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+            color = palette.textPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(999.dp))
+                .background(if (checked) palette.accent else palette.surfaceCard)
+                .border(0.5.dp, if (checked) palette.accent else palette.borderStrong, RoundedCornerShape(999.dp))
+                .padding(horizontal = 10.dp, vertical = 3.dp),
+        ) {
+            Text(
+                text = if (checked) "On" else "Off",
+                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = if (checked) palette.onAccent else palette.textMuted,
+            )
         }
     }
 }

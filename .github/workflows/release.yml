@@ -107,6 +107,8 @@ jobs:
             > **OnePlus / OxygenOS tip:** If scrolling feels capped at 60 Hz, check **Settings → Display & brightness → Screen refresh rate → App-specific refresh rate → VISION → 120 Hz**.
 
             ### Highlights
+            - Minimal player controls (runtime moved left, redundant Quality/Speed/Download moved into Settings gear, quick Chapters icon)
+            - Redesigned compact, scrollable Player Settings sheet (landscape-safe width, clean hairline groups, crisp On/Off pills)
             - Expanded Sentry reporting to capture all player failures (`no_playable_streams`, `recovery_failed`, `load_stream_failed`) and download errors
             - Integrated Sentry error & stream-recovery monitoring (privacy-first, no PII, signed URLs scrubbed)
             - New YouTube-style Player Settings gear sheet (Quality, Speed, Download, Ambient mode, SponsorBlock, Sleep timer, Chapters, Queue)

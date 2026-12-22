@@ -174,6 +174,7 @@ internal fun NuvioPlayerControlsShell(
     isLocked: Boolean,
     isSaved: Boolean,
     isDownloaded: Boolean = false,
+    hasChapters: Boolean = false,
     isFullscreen: Boolean,
     hasNext: Boolean,
     showRemainingTime: Boolean,
@@ -187,6 +188,7 @@ internal fun NuvioPlayerControlsShell(
     onSkipPrevious: () -> Unit = onSeekBack,
     onSkipNext: () -> Unit,
     onSettingsClick: (() -> Unit)? = null,
+    onChaptersClick: (() -> Unit)? = null,
     onQualityClick: () -> Unit,
     onSpeedClick: () -> Unit,
     onDownloadClick: (() -> Unit)? = null,
@@ -475,133 +477,81 @@ internal fun NuvioPlayerControlsShell(
                     )
                 }
 
-                // Bottom action row (left scrollable icons, right clickable runtime)
+                // Minimal bottom row: Runtime on LEFT (balanced, clean), quick actions on RIGHT
+                // Redundant Quality / Speed / Download / Next controls live in center or Settings gear.
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                    val scrollState = rememberScrollState()
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 2.dp),
+                            .padding(horizontal = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .weight(1f)
-                                .offset(x = (-10).dp)
-                                .horizontalScroll(scrollState),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            if (hasNext) {
-                                NuvioPlayerActionIcon(
-                                    icon = VisionIcons.Next,
-                                    description = "Next track",
-                                    iconSize = if (isFullscreen) 32.dp else 26.dp,
-                                    buttonSize = if (isFullscreen) 46.dp else 40.dp,
-                                    onClick = {
-                                        onInteraction()
-                                        onSkipNext()
-                                    },
-                                )
-                            }
-                            NuvioPlayerActionIcon(
-                                icon = VisionIcons.Quality,
-                                description = "Quality",
-                                iconSize = 22.dp,
-                                buttonSize = if (isFullscreen) 46.dp else 40.dp,
-                                onClick = {
-                                    onInteraction()
-                                    onQualityClick()
-                                },
-                            )
-                            NuvioPlayerActionIcon(
-                                icon = VisionIcons.Speed,
-                                description = "Speed ${formatSpeedLabel(playbackSpeed)}",
-                                iconSize = 22.dp,
-                                buttonSize = if (isFullscreen) 46.dp else 40.dp,
-                                tint = if (playbackSpeed != 1f) NuvioPlayerAccent else Color.White,
-                                onClick = {
-                                    onInteraction()
-                                    onSpeedClick()
-                                },
-                            )
-                            if (onDownloadClick != null && !isLive) {
-                                NuvioPlayerActionIcon(
-                                    icon = if (isDownloaded) VisionIcons.Check else VisionIcons.Download,
-                                    description = if (isDownloaded) "Downloaded" else "Download",
-                                    iconSize = 21.dp,
-                                    buttonSize = if (isFullscreen) 46.dp else 40.dp,
-                                    tint = if (isDownloaded) NuvioPlayerAccent else Color.White,
-                                    onClick = {
-                                        onInteraction()
-                                        onDownloadClick()
-                                    },
-                                )
-                            }
-                            if (isFullscreen) {
-                                NuvioPlayerActionIcon(
-                                    icon = VisionIcons.AspectRatio,
-                                    description = "Aspect ratio ${resizeMode.label}",
-                                    iconSize = 22.dp,
-                                    buttonSize = 46.dp,
-                                    onClick = {
-                                        onInteraction()
-                                        onResizeClick()
-                                    },
-                                )
-                                NuvioPlayerActionIcon(
-                                    icon = VisionIcons.Playlist,
-                                    description = "Up Next Queue",
-                                    iconSize = 26.dp,
-                                    buttonSize = 46.dp,
-                                    onClick = {
-                                        onInteraction()
-                                        onQueueClick()
-                                    },
-                                )
-                                NuvioPlayerActionIcon(
-                                    icon = if (isSaved) VisionIcons.Heart else VisionIcons.Heart,
-                                    description = if (isSaved) "Saved" else "Save",
-                                    iconSize = 21.dp,
-                                    buttonSize = 46.dp,
-                                    tint = if (isSaved) NuvioPlayerAccent else Color.White,
-                                    onClick = {
-                                        onInteraction()
-                                        onSaveClick()
-                                    },
-                                )
-                            }
-                        }
-
-                        // Clickable runtime toggle (elapsed / duration <-> -remaining)
+                        // Playback runtime moved to left side for clean visual balance
                         Box(
                             modifier = Modifier
-                                .height(if (isFullscreen) 44.dp else 38.dp)
-                                .widthIn(min = 44.dp)
+                                .height(if (isFullscreen) 40.dp else 34.dp)
+                                .widthIn(min = 48.dp)
                                 .clickable(
                                     role = Role.Button,
                                     onClick = {
                                         onRuntimeClick()
                                         onInteraction()
                                     },
-                                ),
-                            contentAlignment = Alignment.CenterEnd,
+                                )
+                                .padding(end = 6.dp),
+                            contentAlignment = Alignment.CenterStart,
                         ) {
                             Text(
                                 text = if (isLive) "LIVE" else formatPlayerRuntime(displayedPositionMs, durationMs, showRemainingTime),
-                                color = Color.White.copy(alpha = 0.92f),
+                                color = Color.White.copy(alpha = 0.94f),
                                 fontSize = if (isFullscreen) 13.sp else 12.sp,
                                 fontWeight = FontWeight.Medium,
                                 maxLines = 1,
                             )
                         }
 
-                        // Fullscreen rotate toggle button
+                        Spacer(Modifier.weight(1f))
+
+                        if (hasChapters && onChaptersClick != null) {
+                            NuvioPlayerActionIcon(
+                                icon = VisionIcons.Chapters,
+                                description = "Chapters",
+                                iconSize = if (isFullscreen) 21.dp else 19.dp,
+                                buttonSize = if (isFullscreen) 40.dp else 34.dp,
+                                onClick = {
+                                    onInteraction()
+                                    onChaptersClick()
+                                },
+                            )
+                        }
+                        if (isFullscreen) {
+                            NuvioPlayerActionIcon(
+                                icon = VisionIcons.AspectRatio,
+                                description = "Aspect ratio ${resizeMode.label}",
+                                iconSize = 21.dp,
+                                buttonSize = 40.dp,
+                                onClick = {
+                                    onInteraction()
+                                    onResizeClick()
+                                },
+                            )
+                            NuvioPlayerActionIcon(
+                                icon = VisionIcons.Playlist,
+                                description = "Up Next Queue",
+                                iconSize = 22.dp,
+                                buttonSize = 40.dp,
+                                onClick = {
+                                    onInteraction()
+                                    onQueueClick()
+                                },
+                            )
+                        }
                         NuvioPlayerActionIcon(
                             icon = if (isFullscreen) VisionIcons.FullscreenExit else VisionIcons.Fullscreen,
                             description = if (isFullscreen) "Exit fullscreen" else "Fullscreen",
-                            iconSize = if (isFullscreen) 26.dp else 24.dp,
-                            buttonSize = if (isFullscreen) 42.dp else 36.dp,
+                            iconSize = if (isFullscreen) 22.dp else 21.dp,
+                            buttonSize = if (isFullscreen) 40.dp else 34.dp,
                             onClick = {
                                 onInteraction()
                                 onFullscreenToggle()

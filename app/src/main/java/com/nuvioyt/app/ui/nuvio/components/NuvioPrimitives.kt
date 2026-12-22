@@ -1,5 +1,6 @@
 package com.nuvioyt.app.ui.nuvio.components
 
+import android.content.res.Configuration
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.BasicAlertDialog
 import androidx.compose.material3.Button
@@ -36,6 +38,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -60,6 +63,7 @@ fun NuvioFloatingBottomSheet(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val palette = MaterialTheme.nuvioPalette
+    val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     ModalBottomSheet(
         onDismissRequest = onDismissRequest,
         sheetState = sheetState,
@@ -69,24 +73,27 @@ fun NuvioFloatingBottomSheet(
         scrimColor = palette.overlayScrim,
         dragHandle = null,
     ) {
-        Column(
-            modifier = modifier
-                .padding(10.dp)
-                .clip(FloatingSheetShape)
-                .background(palette.surfaceSheet)
-                .border(1.dp, NuvioSurfaceEdge, FloatingSheetShape),
-        ) {
-            if (showDragHandle) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.CenterHorizontally)
-                        .padding(top = 10.dp, bottom = 4.dp)
-                        .size(width = 36.dp, height = 4.dp)
-                        .clip(RoundedCornerShape(999.dp))
-                        .background(palette.borderStrong),
-                )
+        Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
+            Column(
+                modifier = modifier
+                    .then(if (isLandscape) Modifier.widthIn(max = 390.dp) else Modifier.fillMaxWidth())
+                    .padding(horizontal = if (isLandscape) 12.dp else 10.dp, vertical = if (isLandscape) 6.dp else 10.dp)
+                    .clip(FloatingSheetShape)
+                    .background(palette.surfaceSheet)
+                    .border(1.dp, NuvioSurfaceEdge, FloatingSheetShape),
+            ) {
+                if (showDragHandle) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.CenterHorizontally)
+                            .padding(top = 8.dp, bottom = 2.dp)
+                            .size(width = 32.dp, height = 3.5.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(palette.borderStrong),
+                    )
+                }
+                content()
             }
-            content()
         }
     }
 }
