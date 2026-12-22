@@ -258,6 +258,14 @@ object DownloadStore {
                 throw e
             } catch (e: Exception) {
                 Log.w(TAG, "Download failed for ${video.id}: ${e.message}")
+                runCatching {
+                    io.sentry.Sentry.withScope { scope ->
+                        scope.setTag("feature", "download")
+                        scope.setExtra("video_id", video.id)
+                        scope.setExtra("quality", qLabel)
+                        io.sentry.Sentry.captureException(e)
+                    }
+                }
                 itemDir.deleteRecursively()
                 updateActive(
                     video.id,

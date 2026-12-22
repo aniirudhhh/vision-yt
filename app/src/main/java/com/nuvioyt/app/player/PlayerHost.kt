@@ -481,23 +481,54 @@ class PlayerHost(
                     playOption(targetOpt, startPosMs = pos, stage = nextStage)
                 } else {
                     isBuffering = false
+                    reportPlayerFailure(
+                        tag = "no_playable_streams_recovery",
+                        videoId = item.id,
+                        message = "No playable streams found after recovery ($reason)",
+                        sourceClient = merged.sourceClient,
+                        qualitiesCount = merged.qualities.size,
+                        extraInfo = mapOf("reason" to reason, "is_live" to merged.isLive.toString()),
+                    )
                     errorMsg = "No playable streams found"
                 }
             }.onFailure { err ->
                 isRecovering = false
                 if (currentItem?.id != item.id) return@onFailure
                 Log.e("NuvioYTPlayer", "Recovery failed for ${item.id} ($reason): ${err.message}")
-                runCatching {
-                    io.sentry.Sentry.withScope { scope ->
-                        scope.setTag("player_error", "recovery_failed")
-                        scope.setTag("source_client", bundle?.sourceClient ?: "unknown")
-                        scope.setExtra("video_id", item.id)
-                        scope.setExtra("reason", reason)
-                        io.sentry.Sentry.captureException(err)
-                    }
-                }
+                reportPlayerFailure(
+                    tag = "recovery_failed",
+                    videoId = item.id,
+                    message = err.message ?: "Recovery failed",
+                    throwable = err,
+                    extraInfo = mapOf("reason" to reason),
+                )
                 isBuffering = false
                 errorMsg = "Stream unavailable — tap Retry"
+            }
+        }
+    }
+
+    private fun reportPlayerFailure(
+        tag: String,
+        videoId: String,
+        message: String,
+        throwable: Throwable? = null,
+        sourceClient: String? = bundle?.sourceClient,
+        qualitiesCount: Int? = bundle?.qualities?.size,
+        extraInfo: Map<String, String> = emptyMap(),
+    ) {
+        runCatching {
+            io.sentry.Sentry.withScope { scope ->
+                scope.setTag("player_error", tag)
+                scope.setTag("source_client", sourceClient?.ifBlank { "unknown" } ?: "unknown")
+                scope.setExtra("video_id", videoId)
+                if (qualitiesCount != null) scope.setExtra("qualities_count", qualitiesCount.toString())
+                extraInfo.forEach { (k, v) -> scope.setExtra(k, v) }
+                if (throwable != null) {
+                    io.sentry.Sentry.captureException(throwable)
+                } else {
+                    io.sentry.Sentry.captureMessage("$tag: $message", io.sentry.SentryLevel.ERROR)
+                }
             }
         }
     }
@@ -1248,6 +1279,18 @@ class PlayerHost(
                             playOption(initial, startPosMs = resumeMs)
                         } else {
                             isBuffering = false
+                            reportPlayerFailure(
+                                tag = "no_playable_streams_initial",
+                                videoId = item.id,
+                                message = "No playable streams found on initial load",
+                                sourceClient = data.sourceClient,
+                                qualitiesCount = data.qualities.size,
+                                extraInfo = mapOf(
+                                    "is_live" to data.isLive.toString(),
+                                    "has_hls" to (data.hlsUrl != null).toString(),
+                                    "title" to data.title.take(80),
+                                ),
+                            )
                             errorMsg = "No playable streams found"
                         }
                     }
@@ -1277,6 +1320,13 @@ class PlayerHost(
                     isLoadingStream = false
                     isBuffering = false
                     isVideoTransitioning = false
+                    reportPlayerFailure(
+                        tag = "load_stream_failed",
+                        videoId = item.id,
+                        message = err.message ?: "Failed to load video",
+                        throwable = err,
+                        extraInfo = mapOf("title" to item.title.take(80)),
+                    )
                     errorMsg = err.message ?: "Failed to load video"
                 }
         }
