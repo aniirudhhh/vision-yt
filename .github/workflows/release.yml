@@ -107,6 +107,8 @@ jobs:
             > **OnePlus / OxygenOS tip:** If scrolling feels capped at 60 Hz, check **Settings → Display & brightness → Screen refresh rate → App-specific refresh rate → VISION → 120 Hz**.
 
             ### Highlights
+            - Fixed `LOGIN_REQUIRED` ("confirm that you're not a bot") playback failure when signed in by prioritizing authenticated InnerTube clients with `X-Goog-AuthUser` (`Fixes VISION-ANDROID-1`)
+            - Added automatic 5-minute inline autoplay backoff after a bot-check block + per-client fallback diagnostics in Sentry breadcrumbs
             - Sticky YouTube-style filter pills on the player screen (pins beneath video seam on scroll)
             - Filled Like & Dislike icons when active + live countdown timestamp on inline Home autoplay previews
             - Updated autoplay label to "Both Wi-Fi and mobile data"

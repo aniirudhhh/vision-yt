@@ -85,6 +85,40 @@ private class OkHttpDownloader(private val client: OkHttpClient) : Downloader() 
 object YouTubeEngine {
     private const val TAG = "NuvioYTPlayer"
     private const val CACHE_TTL_MS = 90L * 1000L // 90s TTL (prevents stale signed googlevideo URLs expiring mid-playback)
+    private const val BOT_BLOCK_COOLDOWN_MS = 5L * 60L * 1000L // 5m cooldown for inline autoplay after LOGIN_REQUIRED
+
+    @Volatile
+    private var botBlockUntilMs: Long = 0L
+
+    fun isBotBlocked(): Boolean = System.currentTimeMillis() < botBlockUntilMs
+
+    fun hasCachedStream(videoId: String): Boolean {
+        val cached = streamCache[videoId] ?: return false
+        return System.currentTimeMillis() - cached.cachedAtMs < CACHE_TTL_MS
+    }
+
+    /**
+     * Detects YouTube's IP/bot-check LOGIN_REQUIRED error thrown by NewPipeExtractor
+     * (SignInConfirmNotBotException) or InnerTube playability responses.
+     */
+    fun isBotBlockError(error: Throwable?): Boolean {
+        var cur = error
+        var depth = 0
+        while (cur != null && depth < 5) {
+            val name = cur.javaClass.simpleName
+            val msg = cur.message.orEmpty()
+            if (name.contains("SignInConfirmNotBot", ignoreCase = true) ||
+                msg.contains("LOGIN_REQUIRED", ignoreCase = true) ||
+                msg.contains("confirm that you're not a bot", ignoreCase = true) ||
+                msg.contains("confirm you're not a bot", ignoreCase = true)
+            ) {
+                return true
+            }
+            cur = cur.cause
+            depth++
+        }
+        return false
+    }
 
     /** Shared HTTP/2 pooled client reused for NewPipe extraction. */
     val httpClient: OkHttpClient = OkHttpClient.Builder()
@@ -226,16 +260,29 @@ object YouTubeEngine {
             val primaryResult = runCatching { StreamInfo.getInfo(service, url) }
             val info = primaryResult.getOrNull()
             if (info == null) {
-                Log.w(TAG, "Primary NewPipe failed for $videoId (${primaryResult.exceptionOrNull()?.message}) — trying InnerTube fallback")
-                val fallback = fetchFallbackStreamBundle(videoId, emptySet())
+                val primaryErr = primaryResult.exceptionOrNull()
+                val botBlocked = isBotBlockError(primaryErr)
+                if (botBlocked) {
+                    botBlockUntilMs = System.currentTimeMillis() + BOT_BLOCK_COOLDOWN_MS
+                }
+                Log.w(
+                    TAG,
+                    "Primary NewPipe failed for $videoId (botBlocked=$botBlocked, msg=${primaryErr?.message}) — trying InnerTube fallback",
+                )
+                val fallback = fetchFallbackStreamBundle(
+                    videoId = videoId,
+                    excludeClients = emptySet(),
+                    preferAuthenticated = botBlocked,
+                )
                 if (fallback != null) {
                     if (!fallback.isLive && fallback.qualities.isNotEmpty()) {
                         streamCache[videoId] = CachedBundle(fallback, System.currentTimeMillis())
                     }
                     return@withContext fallback
                 }
-                throw primaryResult.exceptionOrNull() ?: IOException("Stream unavailable")
+                throw primaryErr ?: IOException("Stream unavailable")
             }
+            botBlockUntilMs = 0L
 
             // Prefer ORIGINAL / default audio track (never DESCRIPTIVE or DUBBED!),
             // then MP4/AAC (itag 140 — guaranteed hardware decode & zero stall on Android),
@@ -388,6 +435,7 @@ object YouTubeEngine {
     private fun fetchFallbackStreamBundle(
         videoId: String,
         excludeClients: Set<String> = emptySet(),
+        preferAuthenticated: Boolean = false,
     ): StreamBundle? {
         data class ClientSpec(
             val name: String,
@@ -399,18 +447,30 @@ object YouTubeEngine {
         )
         val hasCookies = YouTubeCookieStore.isConnected.value &&
             YouTubeCookieStore.cookieHeader().isNotBlank()
-        val allClients = buildList {
-            add(ClientSpec("ANDROID_VR", "1.61.48", YT_ANDROID_VR_USER_AGENT, "28", useCookies = false))
-            add(ClientSpec("IOS", "21.03.1", YT_IOS_USER_AGENT, "5", useCookies = false))
-            add(ClientSpec("ANDROID", "21.03.38", YT_ANDROID_USER_AGENT, "3", useCookies = false))
-            add(ClientSpec("TVHTML5_SIMPLY", "1.1", YT_TV_SIMPLY_USER_AGENT, "75", useCookies = false))
+        val anonClients = listOf(
+            ClientSpec("ANDROID_VR", "1.61.48", YT_ANDROID_VR_USER_AGENT, "28", useCookies = false),
+            ClientSpec("IOS", "21.03.1", YT_IOS_USER_AGENT, "5", useCookies = false),
+            ClientSpec("ANDROID", "21.03.38", YT_ANDROID_USER_AGENT, "3", useCookies = false),
+            ClientSpec("TVHTML5_SIMPLY", "1.1", YT_TV_SIMPLY_USER_AGENT, "75", useCookies = false),
+        )
+        val authClients = buildList {
             add(ClientSpec("TVHTML5_SIMPLY_EMBEDDED_PLAYER", "2.0", YT_TV_EMBED_USER_AGENT, "85", useCookies = hasCookies, embed = true))
             add(ClientSpec("WEB_EMBEDDED_PLAYER", "1.20250214.01.00", YT_USER_AGENT, "56", useCookies = hasCookies, embed = true))
+            if (hasCookies) {
+                add(ClientSpec("WEB", "2.20250214.01.00", YT_USER_AGENT, "1", useCookies = true))
+                add(ClientSpec("MWEB", "2.20250214.01.00", YT_MWEB_USER_AGENT, "2", useCookies = true))
+            }
+        }
+        val allClients = if (preferAuthenticated && hasCookies) {
+            authClients + anonClients
+        } else {
+            anonClients + authClients
         }
         val clients = allClients.filterNot { spec ->
             spec.name.uppercase() in excludeClients
         }.ifEmpty { allClients }
 
+        val diagnostics = mutableListOf<String>()
         for (spec in clients) {
             val bundle = runCatching {
                 val payload = buildJsonObject {
@@ -461,8 +521,10 @@ object YouTubeEngine {
                     .header("Origin", "https://www.youtube.com")
                     .header("Referer", "https://www.youtube.com/watch?v=$videoId")
 
+                // Cookies are sent ONLY to youtube.com/youtubei/v1/player — never to googlevideo.com
                 if (spec.useCookies) {
                     reqBuilder.header("Cookie", YouTubeCookieStore.cookieHeader())
+                    reqBuilder.header("X-Goog-AuthUser", "0")
                     YouTubeCookieStore.buildSapisidAuthHeader()?.let {
                         reqBuilder.header("Authorization", it)
                     }
@@ -470,18 +532,32 @@ object YouTubeEngine {
 
                 httpClient.newCall(reqBuilder.build()).execute().use { resp ->
                     if (!resp.isSuccessful) {
-                        Log.w(TAG, "Fallback ${spec.name} (cookies=${spec.useCookies}) HTTP ${resp.code} for $videoId")
+                        val note = "${spec.name}(c=${spec.useCookies}):HTTP_${resp.code}"
+                        diagnostics.add(note)
+                        Log.w(TAG, "Fallback $note for $videoId")
                         return@runCatching null
                     }
-                    val root = json.parseToJsonElement(resp.body.string()) as? JsonObject ?: return@runCatching null
-                    val status = root["playabilityStatus"]?.jsonObject?.get("status")?.jsonPrimitive?.contentOrNull
+                    val root = json.parseToJsonElement(resp.body.string()) as? JsonObject
+                    if (root == null) {
+                        diagnostics.add("${spec.name}(c=${spec.useCookies}):EMPTY_JSON")
+                        return@runCatching null
+                    }
+                    val playability = root["playabilityStatus"]?.jsonObject
+                    val status = playability?.get("status")?.jsonPrimitive?.contentOrNull
+                    val reason = playability?.get("reason")?.jsonPrimitive?.contentOrNull?.take(60).orEmpty()
                     if (status != "OK") {
-                        Log.w(TAG, "Fallback ${spec.name} (cookies=${spec.useCookies}) status=$status for $videoId")
+                        val note = "${spec.name}(c=${spec.useCookies}):${status ?: "NULL"}${if (reason.isNotBlank()) ":$reason" else ""}"
+                        diagnostics.add(note)
+                        Log.w(TAG, "Fallback $note for $videoId")
                         return@runCatching null
                     }
-                    parsePlayerResponse(videoId, root, spec.name)
+                    parsePlayerResponse(videoId, root, spec.name) ?: run {
+                        diagnostics.add("${spec.name}(c=${spec.useCookies}):NO_DIRECT_URLS")
+                        null
+                    }
                 }
             }.getOrElse { err ->
+                diagnostics.add("${spec.name}(c=${spec.useCookies}):ERR_${err.javaClass.simpleName}")
                 Log.w(TAG, "Fallback ${spec.name} threw: ${err.message}")
                 null
             }
@@ -489,6 +565,19 @@ object YouTubeEngine {
                 Log.d(TAG, "Fallback ${spec.name} (cookies=${spec.useCookies}) succeeded for $videoId with ${bundle.qualities.size} qualities")
                 return bundle
             }
+        }
+        val summary = diagnostics.joinToString(" | ")
+        Log.w(TAG, "All fallback clients failed for $videoId (hasCookies=$hasCookies, preferAuth=$preferAuthenticated): $summary")
+        runCatching {
+            val crumb = io.sentry.Breadcrumb().apply {
+                category = "youtube.fallback"
+                message = "All fallback clients failed for $videoId"
+                level = io.sentry.SentryLevel.WARNING
+                setData("has_cookies", hasCookies)
+                setData("prefer_auth", preferAuthenticated)
+                setData("clients", summary)
+            }
+            io.sentry.Sentry.addBreadcrumb(crumb)
         }
         return null
     }

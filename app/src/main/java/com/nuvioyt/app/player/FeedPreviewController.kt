@@ -217,6 +217,11 @@ class FeedPreviewController(
             stop()
             return
         }
+        // Back off inline previews during YouTube's LOGIN_REQUIRED cooldown so scrolling doesn't hammer the IP
+        if (YouTubeEngine.isBotBlocked() && !YouTubeEngine.hasCachedStream(item.id)) {
+            stop()
+            return
+        }
         if (activeVideoId == item.id && _exoPlayer != null) {
             _exoPlayer?.playWhenReady = true
             return
