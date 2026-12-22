@@ -101,7 +101,7 @@ jobs:
             ## VISION ${{ github.ref_name }}
 
             ### Beta testing: Watch Party
-            Open a video, select **More > Watch Party**, then create a room or join with its code. Anonymous sign-in and the Watch Party SQL setup are required. Install this APK manually; beta releases are excluded from the in-app stable updater.
+            Join by code from the Home profile menu under **Watch Party**. To host, open a video and select **More > Watch Party**. Anonymous sign-in and the Watch Party SQL setup are required. Install this APK manually; beta releases are excluded from the in-app stable updater.
 
             Native Android YouTube client built with Jetpack Compose, Media3 ExoPlayer, Hugeicons, and on-device NewPipeExtractor.
 
