@@ -79,6 +79,7 @@ import com.nuvioyt.app.data.TasteStore
 import com.nuvioyt.app.data.VideoItem
 import com.nuvioyt.app.data.YouTubeCookieStore
 import com.nuvioyt.app.data.YouTubeEngine
+import com.nuvioyt.app.data.party.PartyRepository
 import com.nuvioyt.app.player.PlayerBridge
 import com.nuvioyt.app.player.PlayerHost
 import com.nuvioyt.app.ui.components.DownloadQualitySheet
@@ -103,6 +104,7 @@ import com.nuvioyt.app.ui.screens.PlaylistScreen
 import com.nuvioyt.app.ui.screens.SearchScreen
 import com.nuvioyt.app.ui.screens.SettingsScreen
 import com.nuvioyt.app.ui.screens.SubscriptionsScreen
+import com.nuvioyt.app.ui.screens.WatchPartySheet
 import com.nuvioyt.app.ui.screens.YouTubeLoginScreen
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
@@ -159,6 +161,7 @@ private fun NuvioYTAppRoot(isInPip: Boolean) {
     var activeTab by remember { mutableIntStateOf(0) } // 0=Home, 1=Search, 2=Subs, 3=Library
     var visitedTabs by remember { mutableStateOf(setOf(0)) }
     var showProfileModal by remember { mutableStateOf(false) }
+    var showHomePartySheet by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var showYouTubeLogin by remember { mutableStateOf(false) }
     var activeChannel by remember { mutableStateOf<ChannelNavRequest?>(null) }
@@ -187,6 +190,7 @@ private fun NuvioYTAppRoot(isInPip: Boolean) {
     val hazeState = remember { HazeState() }
     val navBarScrollState = rememberNuvioNavBarScrollState()
     val scope = rememberCoroutineScope()
+    val partyState by PartyRepository.state.collectAsState()
 
     val playerHost = remember {
         PlayerHost(
@@ -606,6 +610,17 @@ private fun NuvioYTAppRoot(isInPip: Boolean) {
                         Spacer(Modifier.height(4.dp))
 
                         NuvioSheetActionRow(
+                            title = "Watch Party",
+                            subtitle = partyState.session?.let { "Room ${it.room.code}" }
+                                ?: "Join a room with its code",
+                            icon = VisionIcons.Account,
+                            showChevron = true,
+                            onClick = {
+                                showProfileModal = false
+                                showHomePartySheet = true
+                            },
+                        )
+                        NuvioSheetActionRow(
                             title = if (ytConnected) "Reconnect YouTube account" else "Connect YouTube account",
                             subtitle = if (ytConnected) {
                                 "Refresh read-only cookies for your Home feed"
@@ -631,6 +646,34 @@ private fun NuvioYTAppRoot(isInPip: Boolean) {
                         )
                     }
                 }
+            }
+
+            if (showHomePartySheet) {
+                WatchPartySheet(
+                    state = partyState,
+                    isConfigured = PartyRepository.isConfigured,
+                    initialDisplayName = AppSettingsStore.current.partyDisplayName,
+                    allowCreate = false,
+                    onDismiss = { showHomePartySheet = false },
+                    onCreate = {},
+                    onJoin = { code, displayName ->
+                        val cleanName = displayName.trim()
+                        AppSettingsStore.update { it.copy(partyDisplayName = cleanName) }
+                        scope.launch { PartyRepository.join(code, cleanName, playerHost) }
+                    },
+                    onLeave = { scope.launch { PartyRepository.leave() } },
+                    onShare = { code ->
+                        val sendIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(android.content.Intent.EXTRA_SUBJECT, "Watch Party")
+                            putExtra(
+                                android.content.Intent.EXTRA_TEXT,
+                                "Join my Nuvio Watch Party with code $code.",
+                            )
+                        }
+                        context.startActivity(android.content.Intent.createChooser(sendIntent, "Share Watch Party"))
+                    },
+                )
             }
 
             val navEasing = remember { CubicBezierEasing(0.2f, 0f, 0f, 1f) }

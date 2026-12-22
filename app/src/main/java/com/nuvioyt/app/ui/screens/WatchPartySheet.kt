@@ -35,6 +35,7 @@ fun WatchPartySheet(
     state: PartyUiState,
     isConfigured: Boolean,
     initialDisplayName: String,
+    allowCreate: Boolean = true,
     onDismiss: () -> Unit,
     onCreate: (String) -> Unit,
     onJoin: (String, String) -> Unit,
@@ -108,7 +109,11 @@ fun WatchPartySheet(
                 }
             } else {
                 Text(
-                    text = "Watch the same YouTube video together. The host controls playback.",
+                    text = if (allowCreate) {
+                        "Watch the same YouTube video together. The host controls playback."
+                    } else {
+                        "Enter a room code to join the host's video. Playback will start after you join."
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 if (!isConfigured) {
@@ -126,14 +131,16 @@ fun WatchPartySheet(
                     enabled = !state.busy,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                Button(
-                    onClick = { onCreate(displayName) },
-                    enabled = isConfigured && !state.busy && displayName.trim().isNotEmpty(),
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text("Create room with this video")
+                if (allowCreate) {
+                    Button(
+                        onClick = { onCreate(displayName) },
+                        enabled = isConfigured && !state.busy && displayName.trim().isNotEmpty(),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("Create room with this video")
+                    }
+                    Spacer(Modifier.height(2.dp))
                 }
-                Spacer(Modifier.height(2.dp))
                 OutlinedTextField(
                     value = roomCode,
                     onValueChange = {
