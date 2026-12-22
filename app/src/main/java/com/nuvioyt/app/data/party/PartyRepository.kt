@@ -1,5 +1,6 @@
 package com.nuvioyt.app.data.party
 
+import android.os.SystemClock
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import com.nuvioyt.app.data.VideoItem
@@ -37,7 +38,10 @@ object PartyRepository {
     private var heartbeatJob: Job? = null
     private var synchronizationJob: Job? = null
     private var publishJob: Job? = null
-    private var serverOffsetMs = 0L
+    private var serverClockOffsetMs = 0L
+    private var serverClockInitialized = false
+    private var lastGuestSeekAtElapsedMs = Long.MIN_VALUE
+    private var lastGuestSeekSeq = -1L
 
     suspend fun create(displayName: String, video: VideoItem, host: PlayerHost) {
         if (!beginRequest()) return
@@ -122,7 +126,7 @@ object PartyRepository {
         val memberId = snapshot.memberId ?: userId
         stopSession()
         activeHost = host
-        serverOffsetMs = (snapshot.serverTimeMs ?: System.currentTimeMillis()) - System.currentTimeMillis()
+        snapshot.serverTimeMs?.let(::observeServerClock)
         _state.value = PartyUiState(
             session = PartySession(
                 room = room,
@@ -238,9 +242,14 @@ object PartyRepository {
             throw error
         } catch (error: Exception) {
             if (error is PartyException && error.code in TERMINAL_PARTY_ERRORS) {
+                val message = if (error.code == "party_ended" || error.code == "party_not_found") {
+                    "The host left or ended the party. Your video will continue without sync."
+                } else {
+                    error.message
+                }
                 scope.launch {
                     stopSession()
-                    _state.value = PartyUiState(error = error.message)
+                    _state.value = PartyUiState(error = message)
                 }
                 return
             }
@@ -276,7 +285,9 @@ object PartyRepository {
         val incoming = snapshot.party ?: return
         val current = _state.value.session ?: return
         if (incoming.id != current.room.id || incoming.seq < current.room.seq) return
-        snapshot.serverTimeMs?.let { serverOffsetMs = it - System.currentTimeMillis() }
+        if (incoming.seq > current.room.seq) {
+            snapshot.serverTimeMs?.let(::observeServerClock)
+        }
         _state.update {
             it.copy(
                 session = current.copy(
@@ -288,6 +299,17 @@ object PartyRepository {
         }
     }
 
+    private fun observeServerClock(serverTimeMs: Long) {
+        val observedOffset = serverTimeMs - SystemClock.elapsedRealtime()
+        serverClockOffsetMs = if (serverClockInitialized) {
+            val correction = ((observedOffset - serverClockOffsetMs) * CLOCK_OFFSET_SMOOTHING).toLong()
+            serverClockOffsetMs + correction
+        } else {
+            observedOffset
+        }
+        serverClockInitialized = true
+    }
+
     private fun setConnection(connected: Boolean) {
         _state.update { current ->
             current.copy(session = current.session?.copy(connected = connected))
@@ -297,7 +319,9 @@ object PartyRepository {
     private fun receiveEnded() {
         scope.launch {
             stopSession()
-            _state.value = PartyUiState(error = "The host ended the party.")
+            _state.value = PartyUiState(
+                error = "The host ended the party. Your video will continue without sync.",
+            )
         }
     }
 
@@ -316,37 +340,46 @@ object PartyRepository {
             )
             return
         }
-        if (host.isLoadingStream) return
+        val player = host.exoPlayer
+        if (room.paused) {
+            if (player.playWhenReady) player.pause()
+        } else if (!player.playWhenReady) {
+            host.togglePlayback()
+        }
+        if (host.isLoadingStream || player.playbackState != Player.STATE_READY ||
+            (!room.paused && !player.isPlaying)
+        ) return
 
         val expectedPosition = expectedPosition(room).let { position ->
             if (host.durationMs > 0L) position.coerceIn(0L, host.durationMs) else position
         }
-        val currentPosition = host.exoPlayer.currentPosition.coerceAtLeast(0L)
-        val drift = expectedPosition - currentPosition
-        val absDrift = kotlin.math.abs(drift)
-
-        if (room.paused) {
-            if (absDrift > SEEK_THRESHOLD_MS) host.seekTo(expectedPosition)
-            if (host.exoPlayer.playWhenReady) host.exoPlayer.pause()
-            setSpeedIfChanged(host, room.rate)
-            return
-        }
-
-        if (!host.exoPlayer.playWhenReady) host.togglePlayback()
-        if (absDrift > SEEK_THRESHOLD_MS) {
-            host.seekTo(expectedPosition)
-            setSpeedIfChanged(host, room.rate)
-        } else if (absDrift > NUDGE_THRESHOLD_MS) {
-            val adjustment = if (drift > 0L) RATE_NUDGE else -RATE_NUDGE
-            setSpeedIfChanged(host, (room.rate + adjustment).coerceIn(0.25f, 3f))
-        } else {
-            setSpeedIfChanged(host, room.rate)
+        val currentPosition = player.currentPosition.coerceAtLeast(0L)
+        val nowElapsedMs = SystemClock.elapsedRealtime()
+        val canSeek = room.seq != lastGuestSeekSeq ||
+            lastGuestSeekAtElapsedMs == Long.MIN_VALUE ||
+            nowElapsedMs - lastGuestSeekAtElapsedMs >= SEEK_COOLDOWN_MS
+        when (
+            val correction = guestPlaybackCorrection(
+                expectedPositionMs = expectedPosition,
+                currentPositionMs = currentPosition,
+                hostRate = room.rate,
+                currentRate = player.playbackParameters.speed,
+                paused = room.paused,
+                canSeek = canSeek,
+            )
+        ) {
+            is GuestPlaybackCorrection.Seek -> {
+                host.seekTo(correction.positionMs)
+                lastGuestSeekAtElapsedMs = nowElapsedMs
+                lastGuestSeekSeq = room.seq
+            }
+            is GuestPlaybackCorrection.SetRate -> setSpeedIfChanged(host, correction.rate)
         }
     }
 
     private fun expectedPosition(room: PartyRoom): Long {
         if (room.paused) return room.positionMs
-        val serverNow = System.currentTimeMillis() + serverOffsetMs
+        val serverNow = SystemClock.elapsedRealtime() + serverClockOffsetMs
         val elapsed = (serverNow - room.stateAtMs).coerceAtLeast(0L)
         return room.positionMs + (elapsed * room.rate).toLong()
     }
@@ -358,14 +391,23 @@ object PartyRepository {
     }
 
     private suspend fun stopSession() {
+        val currentSession = _state.value.session
+        val currentHost = activeHost
         heartbeatJob?.cancel()
         synchronizationJob?.cancel()
         publishJob?.cancel()
         heartbeatJob = null
         synchronizationJob = null
         publishJob = null
+        if (currentSession != null && !currentSession.isHost && currentHost != null) {
+            setSpeedIfChanged(currentHost, currentSession.room.rate)
+        }
         removePlayerListener()
         activeHost = null
+        serverClockOffsetMs = 0L
+        serverClockInitialized = false
+        lastGuestSeekAtElapsedMs = Long.MIN_VALUE
+        lastGuestSeekSeq = -1L
         val previousChannel = channel
         channel = null
         previousChannel?.close()
@@ -430,9 +472,8 @@ object PartyRepository {
     private const val HEARTBEAT_INTERVAL_MS = 25_000L
     private const val SYNC_INTERVAL_MS = 500L
     private const val PUBLISH_DEBOUNCE_MS = 180L
-    private const val NUDGE_THRESHOLD_MS = 300L
-    private const val SEEK_THRESHOLD_MS = 1_500L
-    private const val RATE_NUDGE = 0.05f
+    private const val SEEK_COOLDOWN_MS = 4_000L
+    private const val CLOCK_OFFSET_SMOOTHING = 0.15
     private const val RATE_EPSILON = 0.01f
     private val TERMINAL_PARTY_ERRORS = setOf("party_not_found", "party_ended", "not_member")
 }
