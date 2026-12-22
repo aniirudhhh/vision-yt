@@ -31,12 +31,14 @@ import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import com.nuvioyt.app.data.AppSettingsStore
+import com.nuvioyt.app.data.ChapterParser
 import com.nuvioyt.app.data.DownloadStore
 import com.nuvioyt.app.data.QualityOption
 import com.nuvioyt.app.data.SponsorBlockClient
 import com.nuvioyt.app.data.SponsorSegment
 import com.nuvioyt.app.data.StreamBundle
 import com.nuvioyt.app.data.TasteStore
+import com.nuvioyt.app.data.VideoChapter
 import com.nuvioyt.app.data.VideoItem
 import com.nuvioyt.app.data.YouTubeEngine
 import kotlinx.coroutines.CoroutineScope
@@ -70,6 +72,12 @@ private class VisionLoadErrorPolicy : DefaultLoadErrorHandlingPolicy() {
     }
 
     override fun getMinimumLoadableRetryCount(dataType: Int): Int = 2
+}
+
+enum class VisionRepeatMode(val label: String) {
+    OFF("Repeat off"),
+    ALL("Repeat queue"),
+    ONE("Repeat one"),
 }
 
 data class SponsorNotice(
@@ -169,6 +177,10 @@ class PlayerHost(
     var sponsorSegments by mutableStateOf<List<SponsorSegment>>(emptyList())
         private set
     var sponsorNotice by mutableStateOf<SponsorNotice?>(null)
+        private set
+    var chapters by mutableStateOf<List<VideoChapter>>(emptyList())
+        private set
+    var repeatMode by mutableStateOf(VisionRepeatMode.OFF)
         private set
     // 0 = off, >0 = seconds remaining, -1 = pause at end of current video
     var sleepTimerRemainingSec by mutableIntStateOf(0)
@@ -324,8 +336,23 @@ class PlayerHost(
                     exoPlayer.pause()
                     return
                 }
-                if (AppSettingsStore.current.autoplayRadio && currentIndex + 1 < queue.size) {
-                    playAt(currentIndex + 1)
+                when (repeatMode) {
+                    VisionRepeatMode.ONE -> {
+                        exoPlayer.seekTo(0L)
+                        exoPlayer.playWhenReady = true
+                        return
+                    }
+                    VisionRepeatMode.ALL -> {
+                        if (queue.isNotEmpty()) {
+                            playAt((currentIndex + 1) % queue.size)
+                            return
+                        }
+                    }
+                    VisionRepeatMode.OFF -> {
+                        if (AppSettingsStore.current.autoplayRadio && currentIndex + 1 < queue.size) {
+                            playAt(currentIndex + 1)
+                        }
+                    }
                 }
             }
         }
@@ -582,6 +609,98 @@ class PlayerHost(
         }
     }
 
+    fun playNextInQueue(item: VideoItem) {
+        if (queue.isEmpty()) {
+            openVideo(item)
+            return
+        }
+        val cleaned = queue.toMutableList()
+        val existingIdx = cleaned.indexOfFirst { it.id == item.id }
+        if (existingIdx == currentIndex) return
+        if (existingIdx >= 0) {
+            cleaned.removeAt(existingIdx)
+            if (existingIdx < currentIndex) currentIndex--
+        }
+        val insertAt = (currentIndex + 1).coerceIn(0, cleaned.size)
+        cleaned.add(insertAt, item)
+        queue = cleaned
+        syncSnapshot()
+    }
+
+    fun addLastInQueue(item: VideoItem) {
+        if (queue.isEmpty()) {
+            openVideo(item)
+            return
+        }
+        if (queue.any { it.id == item.id }) return
+        queue = queue + item
+        syncSnapshot()
+    }
+
+    fun removeFromQueue(index: Int) {
+        if (index !in queue.indices || queue.size <= 1) return
+        val mutable = queue.toMutableList()
+        val wasCurrent = index == currentIndex
+        mutable.removeAt(index)
+        when {
+            index < currentIndex -> {
+                currentIndex--
+                queue = mutable
+            }
+            wasCurrent -> {
+                val nextIdx = index.coerceAtMost(mutable.lastIndex)
+                queue = mutable
+                currentIndex = nextIdx
+                loadCurrent(mutable[nextIdx])
+            }
+            else -> {
+                queue = mutable
+            }
+        }
+        syncSnapshot()
+    }
+
+    fun moveQueueItem(fromIndex: Int, toIndex: Int) {
+        if (fromIndex !in queue.indices || toIndex !in queue.indices || fromIndex == toIndex) return
+        val mutable = queue.toMutableList()
+        val moved = mutable.removeAt(fromIndex)
+        mutable.add(toIndex, moved)
+        currentIndex = when {
+            currentIndex == fromIndex -> toIndex
+            fromIndex < currentIndex && toIndex >= currentIndex -> currentIndex - 1
+            fromIndex > currentIndex && toIndex <= currentIndex -> currentIndex + 1
+            else -> currentIndex
+        }
+        queue = mutable
+        syncSnapshot()
+    }
+
+    fun shuffleUpcomingQueue() {
+        if (queue.size <= currentIndex + 2) return
+        val head = queue.take(currentIndex + 1)
+        val tail = queue.drop(currentIndex + 1).shuffled()
+        queue = head + tail
+        syncSnapshot()
+    }
+
+    fun cycleRepeatMode() {
+        repeatMode = when (repeatMode) {
+            VisionRepeatMode.OFF -> VisionRepeatMode.ALL
+            VisionRepeatMode.ALL -> VisionRepeatMode.ONE
+            VisionRepeatMode.ONE -> VisionRepeatMode.OFF
+        }
+    }
+
+    fun openPlaylist(items: List<VideoItem>, startIndex: Int = 0) {
+        if (items.isEmpty()) return
+        val safeIdx = startIndex.coerceIn(0, items.lastIndex)
+        queue = items
+        currentIndex = safeIdx
+        isMinimized = false
+        playbackSpeed = AppSettingsStore.current.defaultSpeed
+        loadCurrent(items[safeIdx])
+    }
+
     fun togglePlayback() {
         if (exoPlayer.isPlaying) {
             currentItem?.let { TasteStore.recordPosition(it.id, exoPlayer.currentPosition, durationMs) }
@@ -748,6 +867,7 @@ class PlayerHost(
         sleepTimerJob?.cancel()
         sleepTimerRemainingSec = 0
         sponsorSegments = emptyList()
+        chapters = emptyList()
         sponsorNotice = null
         skippedSponsorUuids.clear()
         prewarmedBundle = null
@@ -930,6 +1050,7 @@ class PlayerHost(
         sleepTimerJob?.cancel()
         sleepTimerRemainingSec = 0
         sponsorSegments = emptyList()
+        chapters = emptyList()
         sponsorNotice = null
         skippedSponsorUuids.clear()
         prewarmedBundle = null
@@ -1048,6 +1169,7 @@ class PlayerHost(
                 .onSuccess { data ->
                     if (currentItem?.id != item.id) return@onSuccess
                     bundle = data
+                    chapters = ChapterParser.parse(data.description, data.durationSec * 1000L)
                     isLoadingStream = false
                     val existingIds = queue.map { it.id }.toSet()
                     val fresh = data.related.filterNot { it.id in existingIds }.take(15)

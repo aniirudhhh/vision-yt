@@ -4,11 +4,23 @@ import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
+import java.util.UUID
+
+@Serializable
+data class LocalPlaylist(
+    val id: String,
+    val name: String,
+    val videos: List<VideoItem> = emptyList(),
+    val createdAtMs: Long = System.currentTimeMillis(),
+)
 
 @Serializable
 data class TasteProfile(
@@ -27,6 +39,10 @@ data class TasteProfile(
     val topicLastServedMs: Map<String, Long> = emptyMap(),
     val impressionTimestamps: Map<String, Long> = emptyMap(),
     val dayPartTopics: Map<String, List<String>> = emptyMap(),
+    // v0.2.0: local playlists & user feed controls
+    val playlists: List<LocalPlaylist> = emptyList(),
+    val notInterestedIds: List<String> = emptyList(),
+    val blockedChannels: List<String> = emptyList(),
 )
 
 /**
@@ -52,6 +68,9 @@ object TasteStore {
     private val json = Json { ignoreUnknownKeys = true; prettyPrint = false }
     private var file: File? = null
 
+    private val _profileFlow = MutableStateFlow(TasteProfile())
+    val profileFlow: StateFlow<TasteProfile> = _profileFlow.asStateFlow()
+
     @Volatile
     var profile: TasteProfile = TasteProfile()
         private set
@@ -62,11 +81,13 @@ object TasteStore {
         profile = runCatching {
             if (f.exists()) json.decodeFromString<TasteProfile>(f.readText()) else TasteProfile()
         }.getOrDefault(TasteProfile())
+        _profileFlow.value = profile
         InnerTubeFeedClient.markSeen(profile.seenFeedIds)
         InnerTubeFeedClient.setLastHeroId(profile.lastHeroId)
     }
 
     private fun save() {
+        _profileFlow.value = profile
         val f = file ?: return
         runCatching { f.writeText(json.encodeToString(profile)) }
     }
@@ -232,11 +253,128 @@ object TasteStore {
         save()
     }
 
+    // ---- Feed feedback controls (wired straight into LocalTasteEngine) ----
+
+    fun markInterested(item: VideoItem) {
+        val updatedNotInt = profile.notInterestedIds.filterNot { it == item.id }
+        val updatedBlocked = if (item.author.isNotBlank()) {
+            profile.blockedChannels.filterNot { it.equals(item.author, ignoreCase = true) }
+        } else profile.blockedChannels
+        profile = LocalTasteEngine.recordSignal(
+            profile = profile.copy(notInterestedIds = updatedNotInt, blockedChannels = updatedBlocked),
+            text = item.title,
+            author = item.author,
+            topicWeight = 3.5f,
+            artistWeight = 4,
+            recordDayPart = true,
+        )
+        save()
+    }
+
+    fun markNotInterested(item: VideoItem) {
+        val updatedNotInt = (listOf(item.id) + profile.notInterestedIds.filterNot { it == item.id }).take(500)
+        profile = LocalTasteEngine.recordSignal(
+            profile = profile.copy(notInterestedIds = updatedNotInt),
+            text = item.title,
+            author = item.author,
+            topicWeight = -3.0f,
+            artistWeight = -2,
+        )
+        save()
+    }
+
+    fun blockChannel(channelName: String) {
+        val clean = channelName.trim()
+        if (clean.isBlank()) return
+        if (profile.blockedChannels.any { it.equals(clean, ignoreCase = true) }) return
+        val updated = (listOf(clean) + profile.blockedChannels).take(200)
+        val newArtists = profile.artistScores.filterNot { it.key.equals(clean, ignoreCase = true) }
+        profile = profile.copy(blockedChannels = updated, artistScores = newArtists)
+        save()
+    }
+
+    fun unblockChannel(channelName: String) {
+        profile = profile.copy(
+            blockedChannels = profile.blockedChannels.filterNot { it.equals(channelName, ignoreCase = true) },
+        )
+        save()
+    }
+
+    fun clearBlockedChannels() {
+        profile = profile.copy(blockedChannels = emptyList(), notInterestedIds = emptyList())
+        save()
+    }
+
+    fun isHiddenVideo(item: VideoItem): Boolean {
+        if (item.id in profile.notInterestedIds) return true
+        if (item.author.isNotBlank() && profile.blockedChannels.any { it.equals(item.author, ignoreCase = true) }) return true
+        return false
+    }
+
+    // ---- Local Playlists ----
+
+    fun createPlaylist(name: String, initialVideo: VideoItem? = null): LocalPlaylist? {
+        val trimmed = name.trim()
+        if (trimmed.isBlank()) return null
+        val pl = LocalPlaylist(
+            id = UUID.randomUUID().toString(),
+            name = trimmed.take(48),
+            videos = if (initialVideo != null) listOf(initialVideo) else emptyList(),
+        )
+        profile = profile.copy(playlists = listOf(pl) + profile.playlists)
+        save()
+        return pl
+    }
+
+    fun renamePlaylist(playlistId: String, newName: String) {
+        val trimmed = newName.trim()
+        if (trimmed.isBlank()) return
+        profile = profile.copy(
+            playlists = profile.playlists.map {
+                if (it.id == playlistId) it.copy(name = trimmed.take(48)) else it
+            },
+        )
+        save()
+    }
+
+    fun deletePlaylist(playlistId: String) {
+        profile = profile.copy(
+            playlists = profile.playlists.filterNot { it.id == playlistId },
+        )
+        save()
+    }
+
+    /** Returns true if the video is now inside the playlist, false if removed. */
+    fun toggleVideoInPlaylist(playlistId: String, item: VideoItem): Boolean {
+        var added = false
+        profile = profile.copy(
+            playlists = profile.playlists.map { pl ->
+                if (pl.id != playlistId) pl
+                else {
+                    val exists = pl.videos.any { it.id == item.id }
+                    added = !exists
+                    val nextVideos = if (exists) {
+                        pl.videos.filterNot { it.id == item.id }
+                    } else {
+                        listOf(item) + pl.videos
+                    }
+                    pl.copy(videos = nextVideos.take(300))
+                }
+            },
+        )
+        save()
+        return added
+    }
+
     private fun clean(list: List<VideoItem>): List<VideoItem> {
         val seen = mutableSetOf<String>()
+        val notInt = profile.notInterestedIds.toSet()
+        val blocked = profile.blockedChannels.map { it.lowercase() }.toSet()
         return list.filter { item ->
             val norm = item.title.lowercase().replace(Regex("[^a-z0-9]"), "")
             !item.isLive &&
+                item.id !in notInt &&
+                (item.author.isBlank() || item.author.lowercase() !in blocked) &&
                 item.durationSec in 1..900 &&
                 !SPAM_RE.containsMatchIn(item.title) &&
                 !OFF_TOPIC_RE.containsMatchIn(item.title) &&

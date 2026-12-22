@@ -214,13 +214,19 @@ object LocalTasteEngine {
     ): List<VideoItem> {
         if (candidates.isEmpty()) return emptyList()
         val disliked = profile.dislikedIds.toSet()
+        val notInterested = profile.notInterestedIds.toSet()
+        val blocked = profile.blockedChannels.map { it.lowercase() }.toSet()
         val recentHistory = profile.history.take(12).map { it.id }.toSet()
         val subscribedNames = profile.subscribedChannels.map { it.name.lowercase() }.toSet()
         val dayTopics = profile.dayPartTopics[currentDayPart(nowMs).toString()].orEmpty().toSet()
 
         val scored = candidates
             .distinctBy { it.id }
-            .filterNot { it.id in disliked }
+            .filterNot {
+                it.id in disliked ||
+                    it.id in notInterested ||
+                    (it.author.isNotBlank() && it.author.lowercase() in blocked)
+            }
             .map { item ->
                 val tokens = extractTopics(item.title)
                 var score = 0.0

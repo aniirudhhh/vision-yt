@@ -23,17 +23,24 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -50,6 +57,7 @@ import com.nuvioyt.app.data.AppSettingsStore
 import com.nuvioyt.app.data.ChannelNavRequest
 import com.nuvioyt.app.data.DownloadEntry
 import com.nuvioyt.app.data.DownloadStore
+import com.nuvioyt.app.data.LocalPlaylist
 import com.nuvioyt.app.data.NetworkMonitor
 import com.nuvioyt.app.data.TasteStore
 import com.nuvioyt.app.data.VideoItem
@@ -57,30 +65,42 @@ import com.nuvioyt.app.ui.components.VideoFeedCard
 import com.nuvioyt.app.ui.components.VideoListRow
 import com.nuvioyt.app.ui.components.VisionIcons
 import com.nuvioyt.app.ui.nuvio.components.NuvioChip
+import com.nuvioyt.app.ui.nuvio.components.NuvioFloatingBottomSheet
 import com.nuvioyt.app.ui.nuvio.theme.NuvioRadius
 import com.nuvioyt.app.ui.nuvio.theme.nuvioPalette
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LibraryScreen(
     refreshToken: Int,
     openDownloadsToken: Int = 0,
     onCleared: () -> Unit,
     onPlayVideo: (VideoItem) -> Unit,
+    onPlayPlaylist: (List<VideoItem>, Int) -> Unit = { items, idx -> items.getOrNull(idx)?.let(onPlayVideo) },
     onOpenChannel: (ChannelNavRequest) -> Unit = {},
+    onMoreClick: (VideoItem) -> Unit = {},
 ) {
     val palette = MaterialTheme.nuvioPalette
     val settings by AppSettingsStore.state.collectAsState()
     val isOnline by NetworkMonitor.isOnline.collectAsState()
+    val profile by TasteStore.profileFlow.collectAsState()
     val completedDownloads by DownloadStore.completed.collectAsState()
     val activeDownloadsMap by DownloadStore.active.collectAsState()
     val activeDownloads = remember(activeDownloadsMap) { activeDownloadsMap.values.toList() }
 
-    var tab by remember { mutableIntStateOf(if (openDownloadsToken > 0) 3 else 0) } // 0=History, 1=Saved, 2=Liked, 3=Downloads
+    var tab by remember { mutableIntStateOf(if (openDownloadsToken > 0) 4 else 0) } // 0=History, 1=Saved, 2=Liked, 3=Playlists, 4=Downloads
+    var openedPlaylistId by remember { mutableStateOf<String?>(null) }
+    var showCreatePlaylist by remember { mutableStateOf(false) }
+    var newPlaylistName by remember { mutableStateOf("") }
+
     LaunchedEffect(openDownloadsToken) {
-        if (openDownloadsToken > 0) tab = 3
+        if (openDownloadsToken > 0) {
+            openedPlaylistId = null
+            tab = 4
+        }
     }
-    val profile = remember(refreshToken) { TasteStore.profile }
-    val likedVideos = remember(refreshToken) {
+
+    val likedVideos = remember(refreshToken, profile.likedIds, profile.history, profile.saved) {
         val byId = (profile.history + profile.saved).associateBy { it.id }
         profile.likedIds.mapNotNull { byId[it] }
     }
@@ -89,6 +109,9 @@ fun LibraryScreen(
         1 -> profile.saved
         2 -> likedVideos
         else -> emptyList()
+    }
+    val openedPlaylist = remember(openedPlaylistId, profile.playlists) {
+        profile.playlists.firstOrNull { it.id == openedPlaylistId }
     }
 
     Column(
@@ -109,9 +132,11 @@ fun LibraryScreen(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text(
-                    text = "Library",
+                    text = if (tab == 3 && openedPlaylist != null) openedPlaylist.name else "Library",
                     style = MaterialTheme.typography.displayLarge,
                     color = palette.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 if (!isOnline) {
                     Row(
@@ -136,23 +161,44 @@ fun LibraryScreen(
                     }
                 }
             }
-            if (tab == 0 && profile.history.isNotEmpty()) {
-                TextButton(onClick = {
-                    TasteStore.clearHistory()
-                    onCleared()
-                }) {
+            when {
+                tab == 0 && profile.history.isNotEmpty() -> {
+                    TextButton(onClick = {
+                        TasteStore.clearHistory()
+                        onCleared()
+                    }) {
+                        Text(
+                            text = "Clear",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = palette.accent,
+                        )
+                    }
+                }
+                tab == 3 && openedPlaylist != null -> {
+                    TextButton(onClick = { openedPlaylistId = null }) {
+                        Text(
+                            text = "All",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = palette.accent,
+                        )
+                    }
+                }
+                tab == 3 -> {
+                    TextButton(onClick = { showCreatePlaylist = true }) {
+                        Text(
+                            text = "New",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = palette.accent,
+                        )
+                    }
+                }
+                tab == 4 && completedDownloads.isNotEmpty() -> {
                     Text(
-                        text = "Clear",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = palette.accent,
+                        text = DownloadStore.formatBytes(completedDownloads.sumOf { it.totalBytes }),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = palette.textMuted,
                     )
                 }
-            } else if (tab == 3 && completedDownloads.isNotEmpty()) {
-                Text(
-                    text = DownloadStore.formatBytes(completedDownloads.sumOf { it.totalBytes }),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = palette.textMuted,
-                )
             }
         }
 
@@ -163,77 +209,350 @@ fun LibraryScreen(
                 .padding(horizontal = 16.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            NuvioChip("History ${profile.history.size}", tab == 0, { tab = 0 }, compact = true)
-            NuvioChip("Saved ${profile.saved.size}", tab == 1, { tab = 1 }, compact = true)
-            NuvioChip("Liked ${likedVideos.size}", tab == 2, { tab = 2 }, compact = true)
+            NuvioChip("History ${profile.history.size}", tab == 0, { tab = 0; openedPlaylistId = null }, compact = true)
+            NuvioChip("Saved ${profile.saved.size}", tab == 1, { tab = 1; openedPlaylistId = null }, compact = true)
+            NuvioChip("Liked ${likedVideos.size}", tab == 2, { tab = 2; openedPlaylistId = null }, compact = true)
+            NuvioChip("Playlists ${profile.playlists.size}", tab == 3, { tab = 3 }, compact = true)
             val dlCount = completedDownloads.size + activeDownloads.size
-            NuvioChip("Downloads $dlCount", tab == 3, { tab = 3 }, compact = true)
+            NuvioChip("Downloads $dlCount", tab == 4, { tab = 4; openedPlaylistId = null }, compact = true)
         }
 
         Box(modifier = Modifier.fillMaxSize()) {
-            if (tab == 3) {
-                if (activeDownloads.isEmpty() && completedDownloads.isEmpty()) {
+            when {
+                tab == 3 && openedPlaylist != null -> {
+                    if (openedPlaylist.videos.isEmpty()) {
+                        Text(
+                            text = "This playlist is empty",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = palette.textMuted,
+                            modifier = Modifier.align(Alignment.Center),
+                        )
+                    } else {
+                        LazyColumn(
+                            contentPadding = PaddingValues(top = 8.dp, bottom = 112.dp),
+                            modifier = Modifier.fillMaxSize(),
+                        ) {
+                            item(key = "pl_play_all") {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                ) {
+                                    Button(
+                                        onClick = { onPlayPlaylist(openedPlaylist.videos, 0) },
+                                        modifier = Modifier.weight(1f),
+                                        shape = RoundedCornerShape(NuvioRadius.xl),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = palette.accent,
+                                            contentColor = palette.onAccent,
+                                        ),
+                                    ) {
+                                        Text("Play all", style = MaterialTheme.typography.labelLarge)
+                                    }
+                                    Button(
+                                        onClick = { onPlayPlaylist(openedPlaylist.videos.shuffled(), 0) },
+                                        modifier = Modifier.weight(1f),
+                                        shape = RoundedCornerShape(NuvioRadius.xl),
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = palette.overlayHover,
+                                            contentColor = palette.textPrimary,
+                                        ),
+                                    ) {
+                                        Text("Shuffle", style = MaterialTheme.typography.labelLarge)
+                                    }
+                                }
+                            }
+                            items(openedPlaylist.videos, key = { "plv_${it.id}" }) { item ->
+                                val openCh = {
+                                    onOpenChannel(
+                                        ChannelNavRequest(
+                                            name = item.author,
+                                            url = item.uploaderUrl,
+                                            avatar = item.uploaderAvatar,
+                                        )
+                                    )
+                                }
+                                VideoListRow(
+                                    item = item,
+                                    onClick = {
+                                        val idx = openedPlaylist.videos.indexOfFirst { v -> v.id == item.id }.coerceAtLeast(0)
+                                        onPlayPlaylist(openedPlaylist.videos, idx)
+                                    },
+                                    onChannelClick = openCh,
+                                    onMoreClick = { onMoreClick(item) },
+                                )
+                            }
+                        }
+                    }
+                }
+
+                tab == 3 -> {
+                    if (profile.playlists.isEmpty()) {
+                        Column(
+                            modifier = Modifier.align(Alignment.Center),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Text(
+                                text = "No local playlists yet",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = palette.textMuted,
+                            )
+                            Button(
+                                onClick = { showCreatePlaylist = true },
+                                shape = RoundedCornerShape(NuvioRadius.xl),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = palette.accent,
+                                    contentColor = palette.onAccent,
+                                ),
+                            ) {
+                                Text("Create playlist", style = MaterialTheme.typography.labelLarge)
+                            }
+                        }
+                    } else {
+                        LazyColumn(
+                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 112.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.fillMaxSize(),
+                        ) {
+                            items(profile.playlists, key = { "pl_${it.id}" }) { pl ->
+                                PlaylistSummaryRow(
+                                    playlist = pl,
+                                    onOpen = { openedPlaylistId = pl.id },
+                                    onDelete = { TasteStore.deletePlaylist(pl.id) },
+                                )
+                            }
+                        }
+                    }
+                }
+
+                tab == 4 -> {
+                    if (activeDownloads.isEmpty() && completedDownloads.isEmpty()) {
+                        Text(
+                            text = "No offline downloads yet",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = palette.textMuted,
+                            modifier = Modifier.align(Alignment.Center),
+                        )
+                    } else {
+                        LazyColumn(
+                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 112.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.fillMaxSize(),
+                        ) {
+                            items(activeDownloads, key = { "active_${it.video.id}" }) { dl ->
+                                ActiveDownloadRow(
+                                    dl = dl,
+                                    onCancel = { DownloadStore.cancelDownload(dl.video.id) },
+                                    onDismissError = { DownloadStore.dismissFailed(dl.video.id) },
+                                )
+                            }
+                            items(completedDownloads, key = { "done_${it.video.id}" }) { entry ->
+                                CompletedDownloadRow(
+                                    entry = entry,
+                                    onPlay = { onPlayVideo(entry.video) },
+                                    onDelete = { DownloadStore.deleteDownload(entry.video.id) },
+                                )
+                            }
+                        }
+                    }
+                }
+
+                items.isEmpty() -> {
                     Text(
-                        text = "No offline downloads yet",
+                        text = when (tab) {
+                            0 -> "No watch history yet"
+                            1 -> "No saved videos yet"
+                            else -> "No liked videos yet"
+                        },
                         style = MaterialTheme.typography.bodyMedium,
                         color = palette.textMuted,
                         modifier = Modifier.align(Alignment.Center),
                     )
-                } else {
+                }
+
+                else -> {
                     LazyColumn(
-                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 112.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        contentPadding = PaddingValues(top = 8.dp, bottom = 112.dp),
                         modifier = Modifier.fillMaxSize(),
                     ) {
-                        items(activeDownloads, key = { "active_${it.video.id}" }) { dl ->
-                            ActiveDownloadRow(
-                                dl = dl,
-                                onCancel = { DownloadStore.cancelDownload(dl.video.id) },
-                                onDismissError = { DownloadStore.dismissFailed(dl.video.id) },
-                            )
-                        }
-                        items(completedDownloads, key = { "done_${it.video.id}" }) { entry ->
-                            CompletedDownloadRow(
-                                entry = entry,
-                                onPlay = { onPlayVideo(entry.video) },
-                                onDelete = { DownloadStore.deleteDownload(entry.video.id) },
-                            )
-                        }
-                    }
-                }
-            } else if (items.isEmpty()) {
-                Text(
-                    text = when (tab) {
-                        0 -> "No watch history yet"
-                        1 -> "No saved videos yet"
-                        else -> "No liked videos yet"
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = palette.textMuted,
-                    modifier = Modifier.align(Alignment.Center),
-                )
-            } else {
-                LazyColumn(
-                    contentPadding = PaddingValues(top = 8.dp, bottom = 112.dp),
-                    modifier = Modifier.fillMaxSize(),
-                ) {
-                    items(items, key = { it.id }) { item ->
-                        val openCh = {
-                            onOpenChannel(
-                                ChannelNavRequest(
-                                    name = item.author,
-                                    url = item.uploaderUrl,
-                                    avatar = item.uploaderAvatar,
+                        items(items, key = { it.id }) { item ->
+                            val openCh = {
+                                onOpenChannel(
+                                    ChannelNavRequest(
+                                        name = item.author,
+                                        url = item.uploaderUrl,
+                                        avatar = item.uploaderAvatar,
+                                    )
                                 )
-                            )
-                        }
-                        if (settings.compactLibraryList) {
-                            VideoListRow(item = item, onClick = { onPlayVideo(item) }, onChannelClick = openCh)
-                        } else {
-                            VideoFeedCard(item = item, onClick = { onPlayVideo(item) }, onChannelClick = openCh)
+                            }
+                            if (settings.compactLibraryList) {
+                                VideoListRow(
+                                    item = item,
+                                    onClick = { onPlayVideo(item) },
+                                    onChannelClick = openCh,
+                                    onMoreClick = { onMoreClick(item) },
+                                )
+                            } else {
+                                VideoFeedCard(
+                                    item = item,
+                                    onClick = { onPlayVideo(item) },
+                                    onChannelClick = openCh,
+                                    onMoreClick = { onMoreClick(item) },
+                                )
+                            }
                         }
                     }
                 }
+            }
+        }
+    }
+
+    if (showCreatePlaylist) {
+        NuvioFloatingBottomSheet(
+            onDismissRequest = { showCreatePlaylist = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text(
+                    text = "New playlist",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = palette.textPrimary,
+                )
+                OutlinedTextField(
+                    value = newPlaylistName,
+                    onValueChange = { newPlaylistName = it },
+                    placeholder = { Text("Playlist name", color = palette.textMuted) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(NuvioRadius.lg),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = palette.accent,
+                        unfocusedBorderColor = palette.borderStrong,
+                        focusedTextColor = palette.textPrimary,
+                        unfocusedTextColor = palette.textPrimary,
+                        cursorColor = palette.accent,
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Button(
+                        onClick = { showCreatePlaylist = false },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(NuvioRadius.xl),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = palette.overlayHover,
+                            contentColor = palette.textPrimary,
+                        ),
+                    ) {
+                        Text("Cancel", style = MaterialTheme.typography.labelLarge)
+                    }
+                    Button(
+                        onClick = {
+                            if (TasteStore.createPlaylist(newPlaylistName) != null) {
+                                newPlaylistName = ""
+                                showCreatePlaylist = false
+                            }
+                        },
+                        enabled = newPlaylistName.trim().isNotEmpty(),
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(NuvioRadius.xl),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = palette.accent,
+                            contentColor = palette.onAccent,
+                        ),
+                    ) {
+                        Text("Create", style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlaylistSummaryRow(
+    playlist: LocalPlaylist,
+    onOpen: () -> Unit,
+    onDelete: () -> Unit,
+) {
+    val palette = MaterialTheme.nuvioPalette
+    val thumb = playlist.videos.firstOrNull()?.thumbnail
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(NuvioRadius.xl))
+            .clickable(onClick = onOpen),
+        shape = RoundedCornerShape(NuvioRadius.xl),
+        color = palette.surface,
+        border = BorderStroke(0.5.dp, palette.borderSubtle),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(width = 92.dp, height = 54.dp)
+                    .clip(RoundedCornerShape(NuvioRadius.md))
+                    .background(palette.surfaceCard),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (!thumb.isNullOrBlank()) {
+                    AsyncImage(
+                        model = thumb,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    Icon(
+                        imageVector = VisionIcons.Playlist,
+                        contentDescription = null,
+                        tint = palette.textMuted,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = playlist.name,
+                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                    color = palette.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = "${playlist.videos.size} video(s)",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.textMuted,
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(palette.overlayHover)
+                    .clickable(onClick = onDelete),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = VisionIcons.Delete,
+                    contentDescription = "Delete playlist",
+                    tint = palette.textMuted,
+                    modifier = Modifier.size(16.dp),
+                )
             }
         }
     }

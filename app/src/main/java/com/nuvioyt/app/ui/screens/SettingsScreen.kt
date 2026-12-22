@@ -802,7 +802,9 @@ private fun DataSubPage(
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     StatRow("Watch history", "${profile.history.size}")
                     StatRow("Saved videos", "${profile.saved.size}")
+                    StatRow("Local playlists", "${profile.playlists.size}")
                     StatRow("Liked tracks", "${profile.likedIds.size}")
+                    StatRow("Hidden channels", "${profile.blockedChannels.size}")
                     StatRow("Recent searches", "${profile.searches.size}")
                     StatRow("Cached streams", "$cachedCount")
                 }
@@ -835,6 +837,14 @@ private fun DataSubPage(
                     icon = VisionIcons.Reload,
                     showChevron = false,
                     onClick = onClearCache,
+                )
+                SettingsDivider()
+                SettingsNavRow(
+                    title = "Clear hidden channels & feedback",
+                    description = "Restore channels marked \"Don't recommend\"",
+                    icon = VisionIcons.BlockChannel,
+                    showChevron = false,
+                    onClick = { TasteStore.clearBlockedChannels() },
                 )
                 SettingsDivider()
                 SettingsNavRow(

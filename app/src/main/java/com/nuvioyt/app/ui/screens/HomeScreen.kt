@@ -100,8 +100,10 @@ fun HomeScreen(
     onProfileClick: () -> Unit,
     onPlayVideo: (VideoItem) -> Unit,
     onOpenChannel: (ChannelNavRequest) -> Unit = {},
+    onMoreClick: (VideoItem) -> Unit = {},
 ) {
     val settings by AppSettingsStore.state.collectAsState()
+    val tasteProfile by TasteStore.profileFlow.collectAsState()
     val palette = MaterialTheme.nuvioPalette
     val listState = rememberLazyListState()
     val density = LocalDensity.current
@@ -172,13 +174,27 @@ fun HomeScreen(
     val baseFeedVideos = remember(videos, heroVideo?.id) {
         if (heroVideo == null) emptyList() else videos.filterNot { it.id == heroVideo.id }
     }
-    val feedVideos = remember(activeChip?.id, chipVideos, baseFeedVideos, extraFeedVideos, extraChipVideos, heroVideo?.id) {
-        if (activeChip == null || activeChip.isAll) {
+    val feedVideos = remember(
+        activeChip?.id,
+        chipVideos,
+        baseFeedVideos,
+        extraFeedVideos,
+        extraChipVideos,
+        heroVideo?.id,
+        tasteProfile.notInterestedIds,
+        tasteProfile.blockedChannels,
+    ) {
+        val raw = if (activeChip == null || activeChip.isAll) {
             (baseFeedVideos + extraFeedVideos).distinctBy { it.id }
         } else {
             (chipVideos.orEmpty() + extraChipVideos)
                 .filterNot { it.id == heroVideo?.id }
                 .distinctBy { it.id }
+        }
+        val notInt = tasteProfile.notInterestedIds.toSet()
+        val blocked = tasteProfile.blockedChannels.map { it.lowercase() }.toSet()
+        raw.filterNot {
+            it.id in notInt || (it.author.isNotBlank() && it.author.lowercase() in blocked)
         }
     }
 
@@ -437,6 +453,7 @@ fun HomeScreen(
                                         )
                                     )
                                 },
+                                onMoreClick = { onMoreClick(item) },
                                 modifier = Modifier.animateItem(
                                     fadeInSpec = tween(220),
                                     fadeOutSpec = tween(140),

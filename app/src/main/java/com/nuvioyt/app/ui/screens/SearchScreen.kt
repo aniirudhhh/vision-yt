@@ -110,6 +110,7 @@ fun SearchScreen(
     feeds: TasteStore.FeedData?,
     onPlayVideo: (VideoItem) -> Unit,
     onOpenChannel: (ChannelNavRequest) -> Unit = {},
+    onMoreClick: (VideoItem) -> Unit = {},
 ) {
     val listState = rememberLazyListState()
     val focusManager = LocalFocusManager.current
@@ -510,6 +511,7 @@ fun SearchScreen(
                                     )
                                 )
                             },
+                            onMoreClick = { onMoreClick(item) },
                         )
                     }
                 }

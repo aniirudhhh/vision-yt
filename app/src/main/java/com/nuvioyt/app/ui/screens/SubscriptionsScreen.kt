@@ -72,6 +72,7 @@ fun SubscriptionsScreen(
     onPlayVideo: (VideoItem) -> Unit,
     onOpenChannel: (ChannelNavRequest) -> Unit,
     onExploreClick: () -> Unit,
+    onMoreClick: (VideoItem) -> Unit = {},
 ) {
     val palette = MaterialTheme.nuvioPalette
     val scope = rememberCoroutineScope()
@@ -289,6 +290,7 @@ fun SubscriptionsScreen(
                                         )
                                     )
                                 },
+                                onMoreClick = { onMoreClick(item) },
                             )
                         }
                     }

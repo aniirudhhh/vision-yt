@@ -7,13 +7,17 @@ import me.rerere.hugeicons.stroke.ArrowExpand02
 import me.rerere.hugeicons.stroke.ArrowLeft01
 import me.rerere.hugeicons.stroke.ArrowRight01
 import me.rerere.hugeicons.stroke.ArrowShrink02
+import me.rerere.hugeicons.stroke.ArrowUp01
 import me.rerere.hugeicons.stroke.ArrowUpRight01
 import me.rerere.hugeicons.stroke.AspectRatio
+import me.rerere.hugeicons.stroke.Bookmark02
 import me.rerere.hugeicons.stroke.BubbleChat
 import me.rerere.hugeicons.stroke.Cancel01
+import me.rerere.hugeicons.stroke.CancelCircle
 import me.rerere.hugeicons.stroke.Clock01
 import me.rerere.hugeicons.stroke.DashboardSpeed01
 import me.rerere.hugeicons.stroke.Database01
+import me.rerere.hugeicons.stroke.Delete02
 import me.rerere.hugeicons.stroke.Download01
 import me.rerere.hugeicons.stroke.Favourite
 import me.rerere.hugeicons.stroke.GoBackward10Sec
@@ -23,25 +27,35 @@ import me.rerere.hugeicons.stroke.Home01
 import me.rerere.hugeicons.stroke.InformationCircle
 import me.rerere.hugeicons.stroke.Layers01
 import me.rerere.hugeicons.stroke.Library
+import me.rerere.hugeicons.stroke.ListView
 import me.rerere.hugeicons.stroke.LockKeyhole
 import me.rerere.hugeicons.stroke.LockKeyholeOpen
+import me.rerere.hugeicons.stroke.MoreVertical
 import me.rerere.hugeicons.stroke.Next
 import me.rerere.hugeicons.stroke.Palette
 import me.rerere.hugeicons.stroke.Pause
 import me.rerere.hugeicons.stroke.Play
 import me.rerere.hugeicons.stroke.PlayList
+import me.rerere.hugeicons.stroke.PlayListAdd
+import me.rerere.hugeicons.stroke.PlusSign
+import me.rerere.hugeicons.stroke.Queue01
+import me.rerere.hugeicons.stroke.Queue02
 import me.rerere.hugeicons.stroke.Refresh
 import me.rerere.hugeicons.stroke.Reload
+import me.rerere.hugeicons.stroke.Repeat
+import me.rerere.hugeicons.stroke.RepeatOne01
 import me.rerere.hugeicons.stroke.Search01
 import me.rerere.hugeicons.stroke.SearchRemove
 import me.rerere.hugeicons.stroke.Settings02
 import me.rerere.hugeicons.stroke.Share01
+import me.rerere.hugeicons.stroke.Shuffle
 import me.rerere.hugeicons.stroke.Subtitle
 import me.rerere.hugeicons.stroke.ThumbsDown
 import me.rerere.hugeicons.stroke.ThumbsUp
 import me.rerere.hugeicons.stroke.Tick02
 import me.rerere.hugeicons.stroke.Touch01
 import me.rerere.hugeicons.stroke.User
+import me.rerere.hugeicons.stroke.UserBlock01
 import me.rerere.hugeicons.stroke.UserCircle02
 import me.rerere.hugeicons.stroke.WifiOff01
 
@@ -96,4 +110,18 @@ object VisionIcons {
     val Download: ImageVector get() = HugeIcons.Download01
     val ExternalLink: ImageVector get() = HugeIcons.ArrowUpRight01
     val WifiOff: ImageVector get() = HugeIcons.WifiOff01
+    val MoreVertical: ImageVector get() = HugeIcons.MoreVertical
+    val PlayNext: ImageVector get() = HugeIcons.Queue01
+    val PlayLast: ImageVector get() = HugeIcons.Queue02
+    val Bookmark: ImageVector get() = HugeIcons.Bookmark02
+    val PlaylistAdd: ImageVector get() = HugeIcons.PlayListAdd
+    val Plus: ImageVector get() = HugeIcons.PlusSign
+    val Shuffle: ImageVector get() = HugeIcons.Shuffle
+    val Repeat: ImageVector get() = HugeIcons.Repeat
+    val RepeatOne: ImageVector get() = HugeIcons.RepeatOne01
+    val ArrowUp: ImageVector get() = HugeIcons.ArrowUp01
+    val Delete: ImageVector get() = HugeIcons.Delete02
+    val NotInterested: ImageVector get() = HugeIcons.CancelCircle
+    val BlockChannel: ImageVector get() = HugeIcons.UserBlock01
+    val Chapters: ImageVector get() = HugeIcons.ListView
 }

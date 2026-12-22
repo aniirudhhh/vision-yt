@@ -74,11 +74,17 @@ import com.nuvioyt.app.data.AppUpdater
 import com.nuvioyt.app.data.ChannelNavRequest
 import com.nuvioyt.app.data.DownloadStore
 import com.nuvioyt.app.data.NetworkMonitor
+import com.nuvioyt.app.data.StreamBundle
 import com.nuvioyt.app.data.TasteStore
+import com.nuvioyt.app.data.VideoItem
 import com.nuvioyt.app.data.YouTubeCookieStore
+import com.nuvioyt.app.data.YouTubeEngine
 import com.nuvioyt.app.player.PlayerBridge
 import com.nuvioyt.app.player.PlayerHost
+import com.nuvioyt.app.ui.components.DownloadQualitySheet
+import com.nuvioyt.app.ui.components.SaveToPlaylistSheet
 import com.nuvioyt.app.ui.components.UpdateBottomSheet
+import com.nuvioyt.app.ui.components.VideoOptionsSheet
 import com.nuvioyt.app.ui.components.VisionIcons
 import com.nuvioyt.app.ui.nuvio.components.NuvioFloatingBottomSheet
 import com.nuvioyt.app.ui.nuvio.components.NuvioSheetActionRow
@@ -157,6 +163,10 @@ private fun NuvioYTAppRoot(isInPip: Boolean) {
     var activeChannel by remember { mutableStateOf<ChannelNavRequest?>(null) }
     var lastRenderedChannel by remember { mutableStateOf<ChannelNavRequest?>(null) }
     if (activeChannel != null) lastRenderedChannel = activeChannel
+    var optionsTarget by remember { mutableStateOf<VideoItem?>(null) }
+    var playlistTarget by remember { mutableStateOf<VideoItem?>(null) }
+    var downloadTarget by remember { mutableStateOf<VideoItem?>(null) }
+    var downloadBundle by remember { mutableStateOf<StreamBundle?>(null) }
     var subscriptionsVersion by remember { mutableIntStateOf(0) }
     val ytConnected by YouTubeCookieStore.isConnected.collectAsState()
     val ytStatus by YouTubeCookieStore.lastStatus.collectAsState()
@@ -294,6 +304,7 @@ private fun NuvioYTAppRoot(isInPip: Boolean) {
                                 onProfileClick = { showProfileModal = true },
                                 onPlayVideo = { playerHost.openVideo(it) },
                                 onOpenChannel = { activeChannel = it },
+                                onMoreClick = { optionsTarget = it },
                             )
                             if (!isOnline) {
                                 val hasHomeItems = !feeds?.forYou.isNullOrEmpty()
@@ -421,6 +432,7 @@ private fun NuvioYTAppRoot(isInPip: Boolean) {
                                 feeds = feeds,
                                 onPlayVideo = { playerHost.openVideo(it) },
                                 onOpenChannel = { activeChannel = it },
+                                onMoreClick = { optionsTarget = it },
                             )
                         }
                     }
@@ -438,6 +450,7 @@ private fun NuvioYTAppRoot(isInPip: Boolean) {
                                 onPlayVideo = { playerHost.openVideo(it) },
                                 onOpenChannel = { activeChannel = it },
                                 onExploreClick = { selectTab(1) },
+                                onMoreClick = { optionsTarget = it },
                             )
                         }
                     }
@@ -455,7 +468,9 @@ private fun NuvioYTAppRoot(isInPip: Boolean) {
                                 openDownloadsToken = openDownloadsToken,
                                 onCleared = { libraryRefreshToken++ },
                                 onPlayVideo = { playerHost.openVideo(it) },
+                                onPlayPlaylist = { items, idx -> playerHost.openPlaylist(items, idx) },
                                 onOpenChannel = { activeChannel = it },
+                                onMoreClick = { optionsTarget = it },
                             )
                         }
                     }
@@ -654,11 +669,65 @@ private fun NuvioYTAppRoot(isInPip: Boolean) {
                 subscriptionsVersion = subscriptionsVersion,
                 onOpenChannel = { activeChannel = it },
                 onSubscriptionsChanged = { subscriptionsVersion++ },
+                onMoreClick = { optionsTarget = it },
                 onExpandFractionChanged = { playerExpandState.floatValue = it },
             )
         }
 
         if (!isInPip) {
+            optionsTarget?.let { target ->
+                VideoOptionsSheet(
+                    item = target,
+                    onDismiss = { optionsTarget = null },
+                    onPlayNext = { playerHost.playNextInQueue(target) },
+                    onPlayLast = { playerHost.addLastInQueue(target) },
+                    onSaveToPlaylist = { playlistTarget = target },
+                    onDownload = {
+                        downloadTarget = target
+                        downloadBundle = if (playerHost.currentItem?.id == target.id) playerHost.bundle else null
+                        if (downloadBundle == null) {
+                            scope.launch {
+                                val loaded = runCatching { YouTubeEngine.loadStreamData(target.id) }.getOrNull()
+                                if (downloadTarget?.id == target.id) {
+                                    downloadBundle = loaded
+                                }
+                            }
+                        }
+                    },
+                    onShare = {
+                        val sendIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(android.content.Intent.EXTRA_SUBJECT, target.title)
+                            putExtra(android.content.Intent.EXTRA_TEXT, "https://youtu.be/${target.id}")
+                        }
+                        runCatching {
+                            context.startActivity(android.content.Intent.createChooser(sendIntent, "Share video"))
+                        }
+                    },
+                    onInterested = { TasteStore.markInterested(target) },
+                    onNotInterested = { TasteStore.markNotInterested(target) },
+                    onDontRecommendChannel = { TasteStore.blockChannel(target.author) },
+                )
+            }
+
+            playlistTarget?.let { target ->
+                SaveToPlaylistSheet(
+                    video = target,
+                    onDismiss = { playlistTarget = null },
+                )
+            }
+
+            downloadTarget?.let { target ->
+                DownloadQualitySheet(
+                    video = target,
+                    bundle = downloadBundle,
+                    onDismiss = {
+                        downloadTarget = null
+                        downloadBundle = null
+                    },
+                )
+            }
+
             UpdateBottomSheet()
         }
     }

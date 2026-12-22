@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -48,6 +49,7 @@ fun VideoFeedCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     onChannelClick: (() -> Unit)? = null,
+    onMoreClick: (() -> Unit)? = null,
 ) {
     val palette = MaterialTheme.nuvioPalette
     val settings by AppSettingsStore.state.collectAsState()
@@ -169,6 +171,22 @@ fun VideoFeedCard(
                     )
                 }
             }
+            if (onMoreClick != null) {
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onMoreClick),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = VisionIcons.MoreVertical,
+                        contentDescription = "More options",
+                        tint = palette.textMuted,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
         }
     }
 }
@@ -180,6 +198,7 @@ fun VideoListRow(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     onChannelClick: (() -> Unit)? = null,
+    onMoreClick: (() -> Unit)? = null,
 ) {
     val palette = MaterialTheme.nuvioPalette
     val candidates = remember(item.id, item.thumbnail) {
@@ -287,6 +306,22 @@ fun VideoListRow(
                     color = palette.textMuted.copy(alpha = 0.82f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        if (onMoreClick != null) {
+            Box(
+                modifier = Modifier
+                    .size(30.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onMoreClick),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = VisionIcons.MoreVertical,
+                    contentDescription = "More options",
+                    tint = palette.textMuted,
+                    modifier = Modifier.size(17.dp),
                 )
             }
         }

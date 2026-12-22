@@ -107,6 +107,10 @@ jobs:
             > **OnePlus / OxygenOS tip:** If scrolling feels capped at 60 Hz, check **Settings → Display & brightness → Screen refresh rate → App-specific refresh rate → VISION → 120 Hz**.
 
             ### Highlights
+            - YouTube-style video options sheet (Play next/last, Watch Later, Save to playlist, Download, Share, Interested, Not interested, Don't recommend channel) wired into `LocalTasteEngine`
+            - Local playlists (`Library → Playlists`) with Play all & Shuffle
+            - Interactive Up Next queue (move up/down, remove, shuffle, Repeat off/all/one)
+            - Video chapters parsed from descriptions with timeline dividers and chapter jumper sheet
             - On-device zero-login recommendation engine (`LocalTasteEngine`, inspired by Flow Android Client): topic maturity gating, staleness rotation, time-of-day taste buckets, anti-repetition impression suppression, and creator diversity
             - Offline mode: clear "No internet connection" Home state, floating Offline pill, auto-open Downloads when offline, and auto-reload on reconnect
             - Filtered out unplayable Members-only videos from Home, chips, infinite scroll, Subscriptions, and Related feeds

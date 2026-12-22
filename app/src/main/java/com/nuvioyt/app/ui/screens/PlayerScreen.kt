@@ -143,6 +143,8 @@ import com.nuvioyt.app.data.formatDuration
 import com.nuvioyt.app.data.formatSubscribers
 import com.nuvioyt.app.data.formatViews
 import com.nuvioyt.app.player.PlayerHost
+import com.nuvioyt.app.player.VisionRepeatMode
+import com.nuvioyt.app.ui.components.ChaptersSheet
 import com.nuvioyt.app.ui.components.ConfettiBurst
 import com.nuvioyt.app.ui.components.DownloadQualitySheet
 import com.nuvioyt.app.ui.components.VideoFeedCard
@@ -189,6 +191,7 @@ fun PlayerScreen(
     subscriptionsVersion: Int = 0,
     onOpenChannel: (ChannelNavRequest) -> Unit = {},
     onSubscriptionsChanged: () -> Unit = {},
+    onMoreClick: (VideoItem) -> Unit = {},
     onExpandFractionChanged: (Float) -> Unit = {},
 ) {
     val currentItem = host.currentItem ?: return
@@ -278,6 +281,7 @@ fun PlayerScreen(
     var showQueueSheet by remember { mutableStateOf(false) }
     var showCommentsSheet by remember { mutableStateOf(false) }
     var showSleepTimerSheet by remember { mutableStateOf(false) }
+    var showChaptersSheet by remember { mutableStateOf(false) }
     var showDownloadSheet by remember { mutableStateOf(false) }
     val completedDownloads by DownloadStore.completed.collectAsState()
     val activeDownloads by DownloadStore.active.collectAsState()
@@ -1019,6 +1023,14 @@ fun PlayerScreen(
                                     active = host.sleepTimerRemainingSec != 0,
                                     onClick = { showSleepTimerSheet = true },
                                 )
+                                if (host.chapters.isNotEmpty()) {
+                                    PlayerSquirclePill(
+                                        icon = VisionIcons.Chapters,
+                                        label = "Chapters",
+                                        active = showChaptersSheet,
+                                        onClick = { showChaptersSheet = true },
+                                    )
+                                }
                                 if (host.bundle?.isLive != true) {
                                     val isDownloaded = completedDownloads.any { it.video.id == currentItem.id }
                                     val activeDl = activeDownloads[currentItem.id]
@@ -1244,6 +1256,7 @@ fun PlayerScreen(
                                         )
                                     }
                                 } else null,
+                                onMoreClick = { onMoreClick(item) },
                                 modifier = Modifier.animateItem(
                                     fadeInSpec = tween(220),
                                     fadeOutSpec = tween(140),
@@ -1721,6 +1734,7 @@ fun PlayerScreen(
                     durationMs = host.durationMs,
                     bufferedProvider = { host.bufferedMs },
                     sponsorSegments = if (appSettings.sponsorBlockEnabled) host.sponsorSegments else emptyList(),
+                    chapters = host.chapters,
                     controlsVisible = controlsVisible,
                     interactive = !isLocked,
                     accentColor = palette.accent,
@@ -1758,6 +1772,15 @@ fun PlayerScreen(
             isLoading = host.isLoadingStream && host.bundle == null,
             onDismiss = { showDescriptionSheet = false },
             onSeek = { targetMs -> host.seekTo(targetMs) },
+        )
+    }
+
+    if (showChaptersSheet && host.chapters.isNotEmpty()) {
+        ChaptersSheet(
+            chapters = host.chapters,
+            positionMs = host.positionMs,
+            onSelectChapter = { startMs -> host.seekTo(startMs) },
+            onDismiss = { showChaptersSheet = false },
         )
     }
 
@@ -1917,23 +1940,122 @@ fun PlayerScreen(
             onDismissRequest = { showQueueSheet = false },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         ) {
-            Column(modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp).padding(top = 6.dp, bottom = 12.dp)) {
-                Text(
-                    text = "Up Next (${host.queue.size})",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = palette.textPrimary,
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
-                )
+            Column(modifier = Modifier.fillMaxWidth().heightIn(max = 460.dp).padding(top = 6.dp, bottom = 12.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = "Up Next (${host.queue.size})",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = palette.textPrimary,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(palette.surface)
+                                .clickable { host.shuffleUpcomingQueue() },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = VisionIcons.Shuffle,
+                                contentDescription = "Shuffle upcoming",
+                                tint = palette.textPrimary,
+                                modifier = Modifier.size(17.dp),
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (host.repeatMode != VisionRepeatMode.OFF) palette.accent.copy(alpha = 0.2f)
+                                    else palette.surface,
+                                )
+                                .clickable { host.cycleRepeatMode() },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = if (host.repeatMode == VisionRepeatMode.ONE) VisionIcons.RepeatOne else VisionIcons.Repeat,
+                                contentDescription = host.repeatMode.label,
+                                tint = if (host.repeatMode != VisionRepeatMode.OFF) palette.accent else palette.textPrimary,
+                                modifier = Modifier.size(17.dp),
+                            )
+                        }
+                    }
+                }
                 LazyColumn {
                     itemsIndexed(host.queue, key = { idx, item -> "sheet_${idx}_${item.id}" }) { idx, item ->
-                        QueueTrackRow(
-                            item = item,
-                            isPlaying = idx == host.currentIndex,
-                            onClick = {
-                                host.playAt(idx)
-                                showQueueSheet = false
-                            },
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(end = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(modifier = Modifier.weight(1f)) {
+                                QueueTrackRow(
+                                    item = item,
+                                    isPlaying = idx == host.currentIndex,
+                                    onClick = {
+                                        host.playAt(idx)
+                                        showQueueSheet = false
+                                    },
+                                )
+                            }
+                            if (host.queue.size > 1) {
+                                Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
+                                    if (idx > 0) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(24.dp)
+                                                .clip(CircleShape)
+                                                .clickable { host.moveQueueItem(idx, idx - 1) },
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Icon(
+                                                imageVector = VisionIcons.ArrowUp,
+                                                contentDescription = "Move up",
+                                                tint = palette.textMuted,
+                                                modifier = Modifier.size(14.dp),
+                                            )
+                                        }
+                                    }
+                                    if (idx < host.queue.lastIndex) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(24.dp)
+                                                .clip(CircleShape)
+                                                .clickable { host.moveQueueItem(idx, idx + 1) },
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Icon(
+                                                imageVector = VisionIcons.ChevronDown,
+                                                contentDescription = "Move down",
+                                                tint = palette.textMuted,
+                                                modifier = Modifier.size(14.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(28.dp)
+                                        .clip(CircleShape)
+                                        .clickable { host.removeFromQueue(idx) },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = VisionIcons.Close,
+                                        contentDescription = "Remove from queue",
+                                        tint = palette.textMuted,
+                                        modifier = Modifier.size(15.dp),
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -2135,6 +2257,7 @@ private fun YouTubeEdgeProgressBar(
     durationMs: Long,
     bufferedProvider: () -> Long,
     sponsorSegments: List<com.nuvioyt.app.data.SponsorSegment>,
+    chapters: List<com.nuvioyt.app.data.VideoChapter> = emptyList(),
     controlsVisible: Boolean,
     interactive: Boolean,
     accentColor: Color,
@@ -2263,6 +2386,19 @@ private fun YouTubeEdgeProgressBar(
                         .width((barWidth * widthFrac).coerceAtLeast(3.dp))
                         .height(trackHeight)
                         .background(markerColor.copy(alpha = 0.85f)),
+                )
+            }
+        }
+        // Subtle dark chapter divider ticks along the timeline
+        if (durationMs > 0L && chapters.size >= 2) {
+            chapters.drop(1).forEach { ch ->
+                val frac = (ch.startMs.toFloat() / durationMs.toFloat()).coerceIn(0.01f, 0.99f)
+                Box(
+                    modifier = Modifier
+                        .offset(x = barWidth * frac)
+                        .width(2.dp)
+                        .height(trackHeight + 2.dp)
+                        .background(Color.Black.copy(alpha = 0.85f)),
                 )
             }
         }
