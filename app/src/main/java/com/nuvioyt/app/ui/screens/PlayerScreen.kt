@@ -289,6 +289,7 @@ fun PlayerScreen(
     var showDownloadSheet by remember { mutableStateOf(false) }
     var showPlayerSettingsSheet by remember { mutableStateOf(false) }
     var showSavePlaylistSheet by remember { mutableStateOf(false) }
+    var showVideoMoreSheet by remember { mutableStateOf(false) }
     val tasteProfile by TasteStore.profileFlow.collectAsState()
     val completedDownloads by DownloadStore.completed.collectAsState()
     val activeDownloads by DownloadStore.active.collectAsState()
@@ -920,26 +921,25 @@ fun PlayerScreen(
                                     Spacer(Modifier.height(5.dp))
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     ) {
-                                        if (qualityBadge != null || host.bundle?.isLive == true) {
-                                            Box(
+                                        val inlineAuthor = host.bundle?.author?.ifBlank { currentItem.author } ?: currentItem.author
+                                        if (inlineAuthor.isNotBlank()) {
+                                            Text(
+                                                text = inlineAuthor,
+                                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                                                color = palette.textPrimary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
                                                 modifier = Modifier
-                                                    .clip(RoundedCornerShape(6.dp))
-                                                    .background(if (host.bundle?.isLive == true) Color(0xFFDC2626) else palette.surfaceCard)
-                                                    .border(
-                                                        0.5.dp,
-                                                        if (host.bundle?.isLive == true) Color.Transparent else palette.borderStrong,
-                                                        RoundedCornerShape(6.dp),
-                                                    )
-                                                    .padding(horizontal = 6.dp, vertical = 2.dp),
-                                            ) {
-                                                Text(
-                                                    text = if (host.bundle?.isLive == true) "LIVE" else qualityBadge.orEmpty(),
-                                                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
-                                                    color = if (host.bundle?.isLive == true) Color.White else palette.textSecondary,
-                                                )
-                                            }
+                                                    .weight(1f, fill = false)
+                                                    .clickable {
+                                                        val chUrl = host.bundle?.uploaderUrl?.ifBlank { currentItem.uploaderUrl } ?: currentItem.uploaderUrl
+                                                        val chAvatar = host.bundle?.uploaderAvatar?.ifBlank { currentItem.uploaderAvatar } ?: currentItem.uploaderAvatar
+                                                        host.minimize()
+                                                        onOpenChannel(ChannelNavRequest(name = inlineAuthor, url = chUrl, avatar = chAvatar))
+                                                    },
+                                            )
                                         }
                                         if (portraitMetaText.isNotBlank()) {
                                             Text(
@@ -950,10 +950,18 @@ fun PlayerScreen(
                                                 overflow = TextOverflow.Ellipsis,
                                             )
                                         }
+                                        if (qualityBadge != null || host.bundle?.isLive == true) {
+                                            Text(
+                                                text = if (host.bundle?.isLive == true) "LIVE" else qualityBadge.orEmpty(),
+                                                style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                                                color = if (host.bundle?.isLive == true) Color(0xFFEF4444) else palette.textMuted,
+                                                maxLines = 1,
+                                            )
+                                        }
                                         Text(
-                                            text = "...more",
+                                            text = "more",
                                             style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
-                                            color = palette.textSecondary,
+                                            color = palette.textPrimary,
                                             maxLines = 1,
                                         )
                                     }
@@ -961,8 +969,188 @@ fun PlayerScreen(
                             }
                             Spacer(Modifier.height(10.dp))
 
-                            // Direct Chapter chip right under title (one tap, no scrolling pills!)
+                            // Single compact YouTube-style row: Avatar + Subscribe on LEFT, borderless icons on RIGHT
+                            AnimatedContent(
+                                targetState = currentItem.id,
+                                transitionSpec = {
+                                    (fadeIn(tween(240)) + slideInVertically(tween(240)) { it / 8 }) togetherWith
+                                        fadeOut(tween(140))
+                                },
+                                label = "player_channel_transition",
+                            ) { _ ->
+                                val chName = host.bundle?.author?.ifBlank { currentItem.author } ?: currentItem.author
+                                val chUrl = host.bundle?.uploaderUrl?.ifBlank { currentItem.uploaderUrl } ?: currentItem.uploaderUrl
+                                val chAvatar = host.bundle?.uploaderAvatar?.ifBlank { currentItem.uploaderAvatar } ?: currentItem.uploaderAvatar
+                                val chSubs = host.bundle?.uploaderSubscribers ?: -1L
+                                val chVerified = host.bundle?.uploaderVerified ?: false
+                                var isSub by remember(currentItem.id, chUrl, chName, subscriptionsVersion) {
+                                    mutableStateOf(TasteStore.isSubscribed(chUrl, chName))
+                                }
+
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    // Left: Channel avatar + Subscribe button
+                                    if (chName.isNotBlank()) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(34.dp)
+                                                .clip(CircleShape)
+                                                .background(palette.surfaceCard)
+                                                .clickable {
+                                                    host.minimize()
+                                                    onOpenChannel(ChannelNavRequest(name = chName, url = chUrl, avatar = chAvatar))
+                                                },
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            if (chAvatar.isNotBlank()) {
+                                                AsyncImage(
+                                                    model = chAvatar,
+                                                    contentDescription = chName,
+                                                    contentScale = ContentScale.Crop,
+                                                    modifier = Modifier.fillMaxSize(),
+                                                )
+                                            } else {
+                                                Text(
+                                                    chName.take(1).uppercase(),
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    color = palette.textPrimary,
+                                                )
+                                            }
+                                        }
+                                        Spacer(Modifier.width(10.dp))
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .clip(RoundedCornerShape(40.dp))
+                                                    .background(if (isSub) palette.surfaceCard else palette.accent)
+                                                    .border(
+                                                        0.5.dp,
+                                                        if (isSub) palette.borderStrong else Color.Transparent,
+                                                        RoundedCornerShape(40.dp),
+                                                    )
+                                                    .clickable {
+                                                        val nowSub = TasteStore.toggleSubscribe(
+                                                            SubscribedChannel(
+                                                                url = chUrl,
+                                                                name = chName,
+                                                                avatar = chAvatar,
+                                                                subscriberCount = chSubs,
+                                                                verified = chVerified,
+                                                            )
+                                                        )
+                                                        isSub = nowSub
+                                                        if (nowSub) subBurstKey++
+                                                        onSubscriptionsChanged()
+                                                    }
+                                                    .padding(horizontal = 14.dp, vertical = 7.dp),
+                                            ) {
+                                                Text(
+                                                    text = if (isSub) "Subscribed" else "Subscribe",
+                                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                                    color = if (isSub) palette.textPrimary else palette.onAccent,
+                                                    maxLines = 1,
+                                                )
+                                            }
+                                            ConfettiBurst(
+                                                burstKey = subBurstKey,
+                                                accentColor = palette.accent,
+                                                modifier = Modifier.matchParentSize(),
+                                            )
+                                        }
+                                    }
+
+                                    Spacer(Modifier.weight(1f))
+
+                                    // Right: Clean borderless icons (Like, Dislike, Share, More)
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(36.dp)
+                                                    .clip(CircleShape)
+                                                    .clickable {
+                                                        val wasLiked = host.reaction == 1
+                                                        host.toggleLike()
+                                                        if (!wasLiked) likeBurstKey++
+                                                    },
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Icon(
+                                                    imageVector = VisionIcons.ThumbUp,
+                                                    contentDescription = "Like",
+                                                    tint = if (host.reaction == 1) palette.accent else palette.textPrimary,
+                                                    modifier = Modifier.size(20.dp),
+                                                )
+                                            }
+                                            ConfettiBurst(
+                                                burstKey = likeBurstKey,
+                                                accentColor = palette.accent,
+                                                modifier = Modifier.matchParentSize(),
+                                            )
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .size(36.dp)
+                                                .clip(CircleShape)
+                                                .clickable { host.toggleDislike() },
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Icon(
+                                                imageVector = VisionIcons.ThumbDown,
+                                                contentDescription = "Dislike",
+                                                tint = if (host.reaction == -1) palette.accent else palette.textPrimary,
+                                                modifier = Modifier.size(20.dp),
+                                            )
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .size(36.dp)
+                                                .clip(CircleShape)
+                                                .clickable {
+                                                    val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                                        type = "text/plain"
+                                                        putExtra(Intent.EXTRA_SUBJECT, host.bundle?.title ?: currentItem.title)
+                                                        putExtra(Intent.EXTRA_TEXT, "https://youtu.be/${currentItem.id}")
+                                                    }
+                                                    context.startActivity(Intent.createChooser(sendIntent, "Share video"))
+                                                },
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Icon(
+                                                imageVector = VisionIcons.Share,
+                                                contentDescription = "Share",
+                                                tint = palette.textPrimary,
+                                                modifier = Modifier.size(20.dp),
+                                            )
+                                        }
+                                        Box(
+                                            modifier = Modifier
+                                                .size(36.dp)
+                                                .clip(CircleShape)
+                                                .clickable { showVideoMoreSheet = true },
+                                            contentAlignment = Alignment.Center,
+                                        ) {
+                                            Icon(
+                                                imageVector = VisionIcons.MoreVertical,
+                                                contentDescription = "More actions",
+                                                tint = palette.textPrimary,
+                                                modifier = Modifier.size(20.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Direct Chapter chip right below the row (one tap, no scrolling!)
                             if (host.chapters.isNotEmpty()) {
+                                Spacer(Modifier.height(10.dp))
                                 val chIdx = ChapterParser.currentChapterIndex(host.chapters, host.positionMs).coerceAtLeast(0)
                                 val activeCh = host.chapters[chIdx]
                                 Surface(
@@ -1012,214 +1200,6 @@ fun PlayerScreen(
                                             tint = palette.textMuted,
                                             modifier = Modifier.size(15.dp),
                                         )
-                                    }
-                                }
-                                Spacer(Modifier.height(10.dp))
-                            }
-
-                            // 2. Action pills row (ABOVE channel row)
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState())
-                                    .padding(horizontal = 16.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    PlayerSquirclePill(
-                                        icon = if (host.reaction == 1) VisionIcons.ThumbUp else VisionIcons.ThumbUp,
-                                        label = "Like",
-                                        active = host.reaction == 1,
-                                        onClick = {
-                                            val wasLiked = host.reaction == 1
-                                            host.toggleLike()
-                                            if (!wasLiked) likeBurstKey++
-                                        },
-                                    )
-                                    ConfettiBurst(
-                                        burstKey = likeBurstKey,
-                                        accentColor = palette.accent,
-                                        modifier = Modifier.matchParentSize(),
-                                    )
-                                }
-                                PlayerSquirclePill(
-                                    icon = if (host.reaction == -1) VisionIcons.ThumbDown else VisionIcons.ThumbDown,
-                                    label = "Dislike",
-                                    active = host.reaction == -1,
-                                    onClick = { host.toggleDislike() },
-                                )
-                                val inAnyPlaylist = tasteProfile.playlists.any { pl -> pl.videos.any { it.id == currentItem.id } }
-                                val isSavedAnywhere = host.isSaved || inAnyPlaylist
-                                PlayerSquirclePill(
-                                    icon = if (isSavedAnywhere) VisionIcons.Check else VisionIcons.Bookmark,
-                                    label = if (isSavedAnywhere) "Saved" else "Save",
-                                    active = isSavedAnywhere,
-                                    onClick = { showSavePlaylistSheet = true },
-                                )
-                                PlayerSquirclePill(
-                                    icon = VisionIcons.Share,
-                                    label = "Share",
-                                    onClick = {
-                                        val sendIntent = Intent(Intent.ACTION_SEND).apply {
-                                            type = "text/plain"
-                                            putExtra(Intent.EXTRA_SUBJECT, host.bundle?.title ?: currentItem.title)
-                                            putExtra(Intent.EXTRA_TEXT, "https://youtu.be/${currentItem.id}")
-                                        }
-                                        context.startActivity(Intent.createChooser(sendIntent, "Share video"))
-                                    },
-                                )
-                                PlayerSquirclePill(
-                                    icon = VisionIcons.Comments,
-                                    label = "Comments",
-                                    onClick = { showCommentsSheet = true },
-                                )
-                                if (appSettings.showLyricsButton) {
-                                    PlayerSquirclePill(
-                                        icon = VisionIcons.Lyrics,
-                                        label = "Lyrics",
-                                        active = showLyricsPanel,
-                                        onClick = {
-                                            likeBurstKey = 0
-                                            subBurstKey = 0
-                                            showLyricsPanel = true
-                                        },
-                                    )
-                                }
-                                if (host.bundle?.isLive != true) {
-                                    val isDownloaded = completedDownloads.any { it.video.id == currentItem.id }
-                                    val activeDl = activeDownloads[currentItem.id]
-                                    val dlLabel = when {
-                                        activeDl != null && activeDl.error == null ->
-                                            activeDl.progress?.let { "${(it * 100f).toInt()}%" } ?: "…"
-                                        isDownloaded -> "Saved"
-                                        else -> "Download"
-                                    }
-                                    PlayerSquirclePill(
-                                        icon = if (isDownloaded) VisionIcons.Check else VisionIcons.Download,
-                                        label = dlLabel,
-                                        active = isDownloaded || activeDl != null,
-                                        onClick = { showDownloadSheet = true },
-                                    )
-                                }
-                            }
-
-                            // 3. Clickable channel row + inline Subscribe pill
-                            AnimatedContent(
-                                targetState = currentItem.id,
-                                transitionSpec = {
-                                    (fadeIn(tween(240)) + slideInVertically(tween(240)) { it / 8 }) togetherWith
-                                        fadeOut(tween(140))
-                                },
-                                label = "player_channel_transition",
-                            ) { _ ->
-                                val chName = host.bundle?.author?.ifBlank { currentItem.author } ?: currentItem.author
-                                val chUrl = host.bundle?.uploaderUrl?.ifBlank { currentItem.uploaderUrl } ?: currentItem.uploaderUrl
-                                val chAvatar = host.bundle?.uploaderAvatar?.ifBlank { currentItem.uploaderAvatar } ?: currentItem.uploaderAvatar
-                                val chSubs = host.bundle?.uploaderSubscribers ?: -1L
-                                val chVerified = host.bundle?.uploaderVerified ?: false
-                                if (chName.isNotBlank()) {
-                                    var isSub by remember(currentItem.id, chUrl, chName, subscriptionsVersion) {
-                                        mutableStateOf(TasteStore.isSubscribed(chUrl, chName))
-                                    }
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(start = 16.dp, end = 16.dp, top = 12.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                    ) {
-                                        Row(
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .clip(RoundedCornerShape(10.dp))
-                                                .clickable {
-                                                    host.minimize()
-                                                    onOpenChannel(ChannelNavRequest(name = chName, url = chUrl, avatar = chAvatar))
-                                                }
-                                                .padding(vertical = 2.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                        ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(34.dp)
-                                                    .clip(CircleShape)
-                                                    .background(palette.surfaceCard),
-                                                contentAlignment = Alignment.Center,
-                                            ) {
-                                                if (chAvatar.isNotBlank()) {
-                                                    AsyncImage(
-                                                        model = chAvatar,
-                                                        contentDescription = chName,
-                                                        contentScale = ContentScale.Crop,
-                                                        modifier = Modifier.fillMaxSize(),
-                                                    )
-                                                } else {
-                                                    Text(
-                                                        chName.take(1).uppercase(),
-                                                        style = MaterialTheme.typography.labelLarge,
-                                                        color = palette.textPrimary,
-                                                    )
-                                                }
-                                            }
-                                            Column(modifier = Modifier.weight(1f)) {
-                                                Text(
-                                                    text = chName,
-                                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                                                    color = palette.textPrimary,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                )
-                                                if (chSubs >= 0L) {
-                                                    Text(
-                                                        text = formatSubscribers(chSubs),
-                                                        style = MaterialTheme.typography.labelSmall,
-                                                        color = palette.textMuted,
-                                                        maxLines = 1,
-                                                    )
-                                                }
-                                            }
-                                        }
-                                        Spacer(Modifier.width(8.dp))
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .clip(RoundedCornerShape(40.dp))
-                                                    .background(if (isSub) palette.surfaceCard else palette.accent)
-                                                    .border(
-                                                        0.5.dp,
-                                                        if (isSub) palette.borderStrong else Color.Transparent,
-                                                        RoundedCornerShape(40.dp),
-                                                    )
-                                                    .clickable {
-                                                        val nowSub = TasteStore.toggleSubscribe(
-                                                            SubscribedChannel(
-                                                                url = chUrl,
-                                                                name = chName,
-                                                                avatar = chAvatar,
-                                                                subscriberCount = chSubs,
-                                                                verified = chVerified,
-                                                            )
-                                                        )
-                                                        isSub = nowSub
-                                                        if (nowSub) subBurstKey++
-                                                        onSubscriptionsChanged()
-                                                    }
-                                                    .padding(horizontal = 14.dp, vertical = 7.dp),
-                                            ) {
-                                                Text(
-                                                    text = if (isSub) "Subscribed" else "Subscribe",
-                                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                                    color = if (isSub) palette.textPrimary else palette.onAccent,
-                                                )
-                                            }
-                                            ConfettiBurst(
-                                                burstKey = subBurstKey,
-                                                accentColor = palette.accent,
-                                                modifier = Modifier.matchParentSize(),
-                                            )
-                                        }
                                     }
                                 }
                             }
@@ -1832,6 +1812,90 @@ fun PlayerScreen(
             onDismiss = { showDescriptionSheet = false },
             onSeek = { targetMs -> host.seekTo(targetMs) },
         )
+    }
+
+    if (showVideoMoreSheet) {
+        val inAnyPlaylist = tasteProfile.playlists.any { pl -> pl.videos.any { it.id == currentItem.id } }
+        val isSavedAnywhere = host.isSaved || inAnyPlaylist
+        val isDl = completedDownloads.any { it.video.id == currentItem.id }
+        val activeDl = activeDownloads[currentItem.id]
+        val moreMaxH = if (isLandscape) (configuration.screenHeightDp.dp - 28.dp).coerceAtLeast(180.dp) else 420.dp
+        NuvioFloatingBottomSheet(
+            onDismissRequest = { showVideoMoreSheet = false },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = moreMaxH)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                PlayerSettingsRow(
+                    icon = if (isSavedAnywhere) VisionIcons.Check else VisionIcons.Bookmark,
+                    label = if (isSavedAnywhere) "Saved to playlist" else "Save to playlist",
+                    value = if (isSavedAnywhere) "Saved" else "",
+                    accentValue = isSavedAnywhere,
+                    onClick = {
+                        showVideoMoreSheet = false
+                        showSavePlaylistSheet = true
+                    },
+                )
+                PlayerSettingsRow(
+                    icon = VisionIcons.Comments,
+                    label = "Comments",
+                    value = "",
+                    onClick = {
+                        showVideoMoreSheet = false
+                        showCommentsSheet = true
+                    },
+                )
+                if (appSettings.showLyricsButton) {
+                    PlayerSettingsRow(
+                        icon = VisionIcons.Lyrics,
+                        label = "Lyrics",
+                        value = if (showLyricsPanel) "Open" else "",
+                        accentValue = showLyricsPanel,
+                        onClick = {
+                            showVideoMoreSheet = false
+                            likeBurstKey = 0
+                            subBurstKey = 0
+                            showLyricsPanel = true
+                        },
+                    )
+                }
+                if (host.bundle?.isLive != true) {
+                    PlayerSettingsRow(
+                        icon = if (isDl) VisionIcons.Check else VisionIcons.Download,
+                        label = if (isDl) "Downloaded" else "Download",
+                        value = when {
+                            activeDl != null && activeDl.error == null ->
+                                activeDl.progress?.let { "${(it * 100f).toInt()}%" } ?: "…"
+                            isDl -> "Offline"
+                            else -> ""
+                        },
+                        accentValue = isDl,
+                        onClick = {
+                            showVideoMoreSheet = false
+                            showDownloadSheet = true
+                        },
+                    )
+                }
+                if (host.chapters.isNotEmpty()) {
+                    PlayerSettingsRow(
+                        icon = VisionIcons.Chapters,
+                        label = "Chapters",
+                        value = "${host.chapters.size}",
+                        onClick = {
+                            showVideoMoreSheet = false
+                            showChaptersSheet = true
+                        },
+                    )
+                }
+                Spacer(Modifier.height(2.dp))
+            }
+        }
     }
 
     if (showSavePlaylistSheet) {
