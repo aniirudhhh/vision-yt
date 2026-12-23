@@ -3,7 +3,14 @@ package com.nuvioyt.app.data
 import android.content.Context
 import android.os.SystemClock
 import android.util.Log
+import androidx.work.Constraints
+import androidx.work.Data
+import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkManager
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -11,6 +18,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -85,9 +94,12 @@ object DownloadStore {
 
     private var rootDir: File? = null
     private var indexFile: File? = null
+    private var appContext: Context? = null
+    private val initialization = CompletableDeferred<Unit>()
 
     private val jobs = ConcurrentHashMap<String, Job>()
     private val activeCalls = ConcurrentHashMap<String, MutableSet<Call>>()
+    private val completedLock = Any()
 
     private val _completed = MutableStateFlow<List<DownloadEntry>>(emptyList())
     val completed: StateFlow<List<DownloadEntry>> = _completed.asStateFlow()
@@ -97,29 +109,38 @@ object DownloadStore {
 
     fun init(context: Context) {
         val ctx = context.applicationContext
+        appContext = ctx
         val dir = File(ctx.filesDir, DOWNLOADS_DIR).apply { mkdirs() }
         val idx = File(ctx.filesDir, INDEX_FILE)
         rootDir = dir
         indexFile = idx
 
         scope.launch {
-            val loaded = runCatching {
-                if (idx.exists()) json.decodeFromString<List<DownloadEntry>>(idx.readText()) else emptyList()
-            }.getOrDefault(emptyList())
-            val valid = loaded.filter { it.hasValidFiles() }
-            _completed.value = valid.sortedByDescending { it.completedAtMs }
-            if (valid.size != loaded.size) {
-                persist(valid)
-            }
-            // Remove leftover partial files from interrupted sessions
-            dir.listFiles()?.forEach { sub ->
-                if (sub.isDirectory) {
-                    sub.listFiles()?.forEach { f ->
-                        if (f.name.endsWith(".part")) f.delete()
+            try {
+                val loaded = runCatching {
+                    if (idx.exists()) json.decodeFromString<List<DownloadEntry>>(idx.readText()) else emptyList()
+                }.getOrDefault(emptyList())
+                val valid = loaded.filter { it.hasValidFiles() }
+                _completed.value = valid.sortedByDescending { it.completedAtMs }
+                if (valid.size != loaded.size) {
+                    persist(valid)
+                }
+                // Remove leftover partial files from interrupted sessions
+                dir.listFiles()?.forEach { sub ->
+                    if (sub.isDirectory) {
+                        sub.listFiles()?.forEach { f ->
+                            if (f.name.endsWith(".part")) f.delete()
+                        }
                     }
                 }
+            } finally {
+                initialization.complete(Unit)
             }
         }
+    }
+
+    internal suspend fun awaitInitialized() {
+        initialization.await()
     }
 
     fun getCompleted(videoId: String): DownloadEntry? =
@@ -152,14 +173,92 @@ object DownloadStore {
         return (aBps.toLong() * durationSec) / 8L
     }
 
-    fun startDownload(
+    fun enqueueDownload(
         video: VideoItem,
         option: QualityOption,
         audioOnly: Boolean,
         durationSec: Long,
     ) {
-        val baseDir = rootDir ?: return
-        if (jobs[video.id]?.isActive == true) return
+        val context = appContext
+        if (context == null) {
+            Log.e(TAG, "Cannot enqueue download before DownloadStore.init")
+            return
+        }
+        val current = _active.value[video.id]
+        if (current != null && current.error == null) return
+
+        updateActive(
+            video.id,
+            ActiveDownload(
+                video = video,
+                qualityLabel = if (audioOnly) "Audio" else option.label,
+                isAudioOnly = audioOnly,
+                downloadedBytes = 0L,
+                totalBytes = if (audioOnly) estimateAudioBytes(option, durationSec) else estimateBytes(option, durationSec),
+                statusText = "Queued",
+            ),
+        )
+        val request = OneTimeWorkRequestBuilder<VideoDownloadWorker>()
+            .setInputData(
+                Data.Builder()
+                    .putString(VideoDownloadWorker.KEY_VIDEO_ID, video.id)
+                    .putString(VideoDownloadWorker.KEY_VIDEO, json.encodeToString(video))
+                    .putString(VideoDownloadWorker.KEY_QUALITY_LABEL, if (audioOnly) "Audio" else option.label)
+                    .putInt(VideoDownloadWorker.KEY_HEIGHT, option.height)
+                    .putBoolean(VideoDownloadWorker.KEY_AUDIO_ONLY, audioOnly)
+                    .putLong(VideoDownloadWorker.KEY_DURATION_SECONDS, durationSec)
+                    .build(),
+            )
+            .setConstraints(
+                Constraints.Builder()
+                    .setRequiredNetworkType(NetworkType.CONNECTED)
+                    .build(),
+            )
+            .build()
+        try {
+            WorkManager.getInstance(context).enqueueUniqueWork(
+                VideoDownloadWorker.workName(video.id),
+                ExistingWorkPolicy.KEEP,
+                request,
+            )
+        } catch (error: Exception) {
+            Log.e(TAG, "Could not enqueue download for ${video.id}", error)
+            updateActive(
+                video.id,
+                ActiveDownload(
+                    video = video,
+                    qualityLabel = if (audioOnly) "Audio" else option.label,
+                    isAudioOnly = audioOnly,
+                    downloadedBytes = 0L,
+                    totalBytes = 0L,
+                    statusText = "Failed",
+                    error = error.message ?: "Could not queue download",
+                ),
+            )
+        }
+    }
+
+    internal suspend fun awaitDownload(videoId: String): DownloadEntry? {
+        _active.first { downloads ->
+            val current = downloads[videoId]
+            current == null || current.error != null
+        }
+        return getCompleted(videoId)
+    }
+
+    internal fun markFailed(videoId: String, error: String) {
+        val active = _active.value[videoId] ?: return
+        updateActive(videoId, active.copy(statusText = "Failed", error = error))
+    }
+
+    internal fun startDownload(
+        video: VideoItem,
+        option: QualityOption,
+        audioOnly: Boolean,
+        durationSec: Long,
+    ): Boolean {
+        val baseDir = rootDir ?: return false
+        if (jobs[video.id]?.isActive == true) return true
 
         val estTotal = if (audioOnly) {
             estimateAudioBytes(option, durationSec)
@@ -247,9 +346,11 @@ object DownloadStore {
                     totalBytes = totalSize,
                     completedAtMs = System.currentTimeMillis(),
                 )
-                val updated = listOf(entry) + _completed.value.filterNot { it.video.id == video.id }
-                _completed.value = updated
-                persist(updated)
+                synchronized(completedLock) {
+                    val updated = listOf(entry) + _completed.value.filterNot { it.video.id == video.id }
+                    _completed.value = updated
+                    persist(updated)
+                }
                 removeActive(video.id)
                 Log.d(TAG, "Downloaded ${video.id} ($qLabel, ${formatBytes(totalSize)})")
             } catch (e: CancellationException) {
@@ -285,9 +386,15 @@ object DownloadStore {
             }
         }
         jobs[video.id] = job
+        return true
     }
 
     fun cancelDownload(videoId: String) {
+        appContext?.let { context ->
+            runCatching {
+                WorkManager.getInstance(context).cancelUniqueWork(VideoDownloadWorker.workName(videoId))
+            }.onFailure { Log.w(TAG, "Could not cancel scheduled download for $videoId", it) }
+        }
         activeCalls.remove(videoId)?.let { calls ->
             synchronized(calls) { calls.forEach { it.cancel() } }
         }
@@ -304,10 +411,11 @@ object DownloadStore {
     }
 
     fun deleteDownload(videoId: String) {
-        val next = _completed.value.filterNot { it.video.id == videoId }
-        _completed.value = next
+        synchronized(completedLock) {
+            _completed.value = _completed.value.filterNot { it.video.id == videoId }
+        }
         scope.launch {
-            persist(next)
+            synchronized(completedLock) { persist(_completed.value) }
             val dir = rootDir ?: return@launch
             runCatching {
                 File(dir, videoId.replace(Regex("[^A-Za-z0-9_-]"), "_")).deleteRecursively()
@@ -580,21 +688,17 @@ object DownloadStore {
     }
 
     private fun updateActive(videoId: String, item: ActiveDownload) {
-        val next = _active.value.toMutableMap()
-        next[videoId] = item
-        _active.value = next
+        _active.update { it + (videoId to item) }
     }
 
     private fun removeActive(videoId: String) {
-        if (videoId !in _active.value) return
-        val next = _active.value.toMutableMap()
-        next.remove(videoId)
-        _active.value = next
+        _active.update { it - videoId }
     }
 
     private fun persist(list: List<DownloadEntry>) {
         val idx = indexFile ?: return
         runCatching { idx.writeText(json.encodeToString(list)) }
+            .onFailure { Log.e(TAG, "Could not persist download index", it) }
     }
 
     private fun guessExtension(mime: String?, defaultExt: String): String = when {

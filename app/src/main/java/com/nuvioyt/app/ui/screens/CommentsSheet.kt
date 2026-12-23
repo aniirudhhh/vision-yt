@@ -26,15 +26,16 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,6 +55,9 @@ import com.nuvioyt.app.data.CommentsEngine
 import com.nuvioyt.app.ui.components.VisionIcons
 import com.nuvioyt.app.ui.nuvio.components.NuvioFloatingBottomSheet
 import com.nuvioyt.app.ui.nuvio.theme.nuvioPalette
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
 import org.schabi.newpipe.extractor.Page
 import org.schabi.newpipe.extractor.comments.CommentsInfo
@@ -91,37 +95,56 @@ fun CommentsBottomSheet(
     var nextPage by remember(videoId) { mutableStateOf<Page?>(null) }
     var isLoading by remember(videoId) { mutableStateOf(true) }
     var isLoadingMore by remember(videoId) { mutableStateOf(false) }
+    var initialLoadError by remember(videoId) { mutableStateOf(false) }
+    var loadMoreError by remember(videoId) { mutableStateOf(false) }
+    var initialLoadRetry by remember(videoId) { mutableStateOf(0) }
 
     val repliesMap = remember(videoId) { mutableStateMapOf<String, List<CommentItem>>() }
     val loadingReplies = remember(videoId) { mutableStateMapOf<String, Boolean>() }
 
-    LaunchedEffect(videoId) {
+    LaunchedEffect(videoId, initialLoadRetry) {
         isLoading = true
+        initialLoadError = false
+        loadMoreError = false
+        comments = emptyList()
+        sourceInfo = null
+        nextPage = null
         val res = CommentsEngine.loadComments(videoId)
         comments = res.items
         totalCount = res.totalCount
         disabled = res.disabled
         sourceInfo = res.sourceInfo
         nextPage = res.nextPage
+        initialLoadError = res.failed
         isLoading = false
     }
 
-    val shouldLoadMore by remember {
-        derivedStateOf {
-            val info = listState.layoutInfo
-            val last = info.visibleItemsInfo.lastOrNull()?.index ?: 0
-            nextPage != null && !isLoadingMore && !isLoading && last >= info.totalItemsCount - 3
+    LaunchedEffect(videoId) {
+        snapshotFlow {
+            val layoutInfo = listState.layoutInfo
+            val lastVisibleIndex = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+            val nearEnd = layoutInfo.totalItemsCount > 0 &&
+                lastVisibleIndex >= layoutInfo.totalItemsCount - 3
+            nearEnd && nextPage != null && !isLoading && !isLoadingMore && !loadMoreError
         }
-    }
-    LaunchedEffect(shouldLoadMore) {
-        val info = sourceInfo ?: return@LaunchedEffect
-        val page = nextPage ?: return@LaunchedEffect
-        if (!shouldLoadMore) return@LaunchedEffect
-        isLoadingMore = true
-        val (more, np) = CommentsEngine.loadMoreComments(info, page)
-        comments = (comments + more).distinctBy { it.id }
-        nextPage = np
-        isLoadingMore = false
+            .distinctUntilChanged()
+            .filter { it }
+            .collect {
+                val info = sourceInfo ?: return@collect
+                val page = nextPage ?: return@collect
+                isLoadingMore = true
+                try {
+                    val result = CommentsEngine.loadMoreComments(info, page)
+                    if (result.failed) {
+                        loadMoreError = true
+                    } else {
+                        comments = (comments + result.items).distinctBy { it.id }
+                        nextPage = result.nextPage
+                    }
+                } finally {
+                    isLoadingMore = false
+                }
+            }
     }
 
     NuvioFloatingBottomSheet(
@@ -182,7 +205,20 @@ fun CommentsBottomSheet(
 
                 comments.isEmpty() -> {
                     Box(modifier = Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-                        Text("No comments yet.", style = MaterialTheme.typography.bodyMedium, color = palette.textMuted)
+                        if (initialLoadError) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Text(
+                                    "Couldn't load comments.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = palette.textMuted,
+                                )
+                                TextButton(onClick = { initialLoadRetry++ }) {
+                                    Text("Try again")
+                                }
+                            }
+                        } else {
+                            Text("No comments yet.", style = MaterialTheme.typography.bodyMedium, color = palette.textMuted)
+                        }
                     }
                 }
 
@@ -269,10 +305,23 @@ fun CommentsBottomSheet(
                                 }
                             }
                         }
-                        if (isLoadingMore) {
+                        if (isLoadingMore || loadMoreError) {
                             item(key = "comments_more") {
-                                Box(modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
-                                    CircularProgressIndicator(color = palette.accent, strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
+                                Box(
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    if (isLoadingMore) {
+                                        CircularProgressIndicator(
+                                            color = palette.accent,
+                                            strokeWidth = 2.dp,
+                                            modifier = Modifier.size(20.dp),
+                                        )
+                                    } else {
+                                        TextButton(onClick = { loadMoreError = false }) {
+                                            Text("Couldn't load more comments. Retry")
+                                        }
+                                    }
                                 }
                             }
                         }

@@ -33,9 +33,24 @@ create index if not exists watch_parties_expiry_idx
     on public.watch_parties (expires_at)
     where ended_at is null;
 
+create table if not exists public.watch_party_messages (
+    id uuid primary key default gen_random_uuid(),
+    party_id uuid not null references public.watch_parties(id) on delete cascade,
+    user_id uuid not null references auth.users(id) on delete cascade,
+    display_name text not null,
+    body text not null check (char_length(body) between 1 and 500),
+    created_at timestamptz not null default clock_timestamp()
+);
+
+create index if not exists watch_party_messages_recent_idx
+    on public.watch_party_messages (party_id, created_at desc);
+create index if not exists watch_party_messages_retention_idx
+    on public.watch_party_messages (created_at);
+
 alter table public.watch_parties enable row level security;
 alter table public.watch_party_members enable row level security;
-revoke all on public.watch_parties, public.watch_party_members from anon, authenticated;
+alter table public.watch_party_messages enable row level security;
+revoke all on public.watch_parties, public.watch_party_members, public.watch_party_messages from anon, authenticated;
 
 create or replace function public._watch_party_snapshot(p_party_id uuid)
 returns jsonb
@@ -418,7 +433,130 @@ begin
 end;
 $$;
 
+create or replace function public.watch_party_chat_history(p_party_id uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, auth, pg_temp
+as $$
+declare
+    v_user_id uuid := auth.uid();
+begin
+    if v_user_id is null or not exists (
+        select 1
+        from public.watch_party_members m
+        join public.watch_parties p on p.id = m.party_id
+        where m.party_id = p_party_id
+          and m.user_id = v_user_id
+          and p.ended_at is null
+          and p.expires_at > clock_timestamp()
+    ) then
+        return jsonb_build_object('error', 'not_member');
+    end if;
+
+    delete from public.watch_party_messages
+    where party_id = p_party_id
+      and created_at < clock_timestamp() - interval '7 days';
+
+    return jsonb_build_object(
+        'messages',
+        coalesce(
+            (
+                select jsonb_agg(recent.message order by recent.created_at, recent.id)
+                from (
+                    select
+                        m.id,
+                        m.created_at,
+                        jsonb_build_object(
+                            'id', m.id::text,
+                            'party_id', m.party_id::text,
+                            'member_id', m.user_id::text,
+                            'display_name', m.display_name,
+                            'body', m.body,
+                            'created_at_ms', (extract(epoch from m.created_at) * 1000)::bigint
+                        ) as message
+                    from public.watch_party_messages m
+                    where m.party_id = p_party_id
+                      and m.created_at >= clock_timestamp() - interval '7 days'
+                    order by m.created_at desc, m.id desc
+                    limit 100
+                ) recent
+            ),
+            '[]'::jsonb
+        )
+    );
+end;
+$$;
+
+create or replace function public.watch_party_send_message(
+    p_party_id uuid,
+    p_body text
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, auth, pg_temp
+as $$
+declare
+    v_user_id uuid := auth.uid();
+    v_display_name text;
+    v_body text := btrim(coalesce(p_body, ''));
+    v_message public.watch_party_messages%rowtype;
+begin
+    if v_user_id is null then
+        return jsonb_build_object('error', 'not_member');
+    end if;
+    if char_length(v_body) not between 1 and 500 then
+        return jsonb_build_object('error', 'invalid_message');
+    end if;
+
+    select m.display_name
+    into v_display_name
+    from public.watch_party_members m
+    join public.watch_parties p on p.id = m.party_id
+    where m.party_id = p_party_id
+      and m.user_id = v_user_id
+      and p.ended_at is null
+      and p.expires_at > clock_timestamp();
+
+    if not found then
+        return jsonb_build_object('error', 'not_member');
+    end if;
+
+    perform pg_advisory_xact_lock(hashtext(p_party_id::text), hashtext(v_user_id::text));
+    if exists (
+        select 1
+        from public.watch_party_messages m
+        where m.party_id = p_party_id
+          and m.user_id = v_user_id
+          and m.created_at > clock_timestamp() - interval '1 second'
+    ) then
+        return jsonb_build_object('error', 'rate_limited');
+    end if;
+
+    delete from public.watch_party_messages
+    where created_at < clock_timestamp() - interval '7 days';
+
+    insert into public.watch_party_messages (party_id, user_id, display_name, body)
+    values (p_party_id, v_user_id, v_display_name, v_body)
+    returning * into v_message;
+
+    return jsonb_build_object(
+        'message', jsonb_build_object(
+            'id', v_message.id::text,
+            'party_id', v_message.party_id::text,
+            'member_id', v_message.user_id::text,
+            'display_name', v_message.display_name,
+            'body', v_message.body,
+            'created_at_ms', (extract(epoch from v_message.created_at) * 1000)::bigint
+        )
+    );
+end;
+$$;
+
 revoke all on function public._watch_party_snapshot(uuid) from public, anon, authenticated;
+revoke all on function public.watch_party_chat_history(uuid) from public, anon, authenticated;
+revoke all on function public.watch_party_send_message(uuid, text) from public, anon, authenticated;
 
 create or replace function public._can_access_watch_party_topic()
 returns boolean
@@ -448,6 +586,8 @@ revoke all on function public.watch_party_heartbeat(uuid, text) from public, ano
 revoke all on function public.watch_party_update_playback(uuid, text, text, text, text, bigint, bigint, boolean, real) from public, anon;
 revoke all on function public.watch_party_leave(uuid) from public, anon;
 revoke all on function public.watch_party_end(uuid) from public, anon;
+grant execute on function public.watch_party_chat_history(uuid) to authenticated;
+grant execute on function public.watch_party_send_message(uuid, text) to authenticated;
 grant execute on function public.watch_party_create(text, text, text, text, text, bigint, bigint, boolean, real) to authenticated;
 grant execute on function public.watch_party_join(text, text) to authenticated;
 grant execute on function public.watch_party_heartbeat(uuid, text) to authenticated;

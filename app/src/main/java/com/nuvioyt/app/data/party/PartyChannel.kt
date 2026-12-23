@@ -22,6 +22,7 @@ internal class PartyChannel(
         scope: CoroutineScope,
         onPlayback: (JsonObject) -> Unit,
         onRoster: (JsonObject) -> Unit,
+        onChat: (JsonObject) -> Unit,
         onEnded: () -> Unit,
         onConnectionChanged: (Boolean) -> Unit,
     ) {
@@ -39,6 +40,9 @@ internal class PartyChannel(
             },
             scope.launch(start = CoroutineStart.UNDISPATCHED) {
                 created.broadcastFlow<JsonObject>("roster").collect(onRoster)
+            },
+            scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                created.broadcastFlow<JsonObject>("chat").collect(onChat)
             },
             scope.launch(start = CoroutineStart.UNDISPATCHED) {
                 created.broadcastFlow<JsonObject>("ended").collect { onEnded() }
@@ -71,6 +75,13 @@ internal class PartyChannel(
         val current = channel ?: return
         if (current.status.value == RealtimeChannel.Status.SUBSCRIBED) {
             current.broadcast("roster", snapshot)
+        }
+    }
+
+    suspend fun sendChat(message: JsonObject) {
+        val current = channel ?: return
+        if (current.status.value == RealtimeChannel.Status.SUBSCRIBED) {
+            current.broadcast("chat", message)
         }
     }
 

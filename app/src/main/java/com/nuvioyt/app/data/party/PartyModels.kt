@@ -46,8 +46,22 @@ data class PartySession(
         get() = memberId == room.hostUserId
 }
 
+@Serializable
+data class PartyChatMessage(
+    val id: String,
+    @SerialName("party_id") val partyId: String,
+    @SerialName("member_id") val memberId: String,
+    @SerialName("display_name") val displayName: String,
+    val body: String,
+    @SerialName("created_at_ms") val createdAtMs: Long,
+)
+
 data class PartyUiState(
     val session: PartySession? = null,
+    val chatMessages: List<PartyChatMessage> = emptyList(),
+    val loadingChatHistory: Boolean = false,
+    val chatError: String? = null,
+    val sendingChatMessage: Boolean = false,
     val busy: Boolean = false,
     val error: String? = null,
 )
@@ -64,7 +78,8 @@ internal fun partyErrorMessage(code: String?): String = when (code) {
     "not_member" -> "You are no longer in this party."
     "invalid_video" -> "This video cannot be shared in a party."
     "invalid_name" -> "Enter a name between 1 and 24 characters."
+    "invalid_message" -> "Messages must contain 1 to 500 characters."
     "not_host" -> "Only the host can control playback or end the party."
-    "rate_limited" -> "Too many requests. Please wait a moment and try again."
+    "rate_limited" -> "You're sending requests too quickly. Please wait a moment and try again."
     else -> "The party request could not be completed."
 }
