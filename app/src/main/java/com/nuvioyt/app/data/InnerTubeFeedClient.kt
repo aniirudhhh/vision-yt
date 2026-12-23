@@ -639,12 +639,23 @@ object InnerTubeFeedClient {
         rows?.forEachIndexed { rowIdx, rowEl ->
             val parts = rowEl.jsonObject["metadataParts"]?.jsonArray ?: return@forEachIndexed
             if (rowIdx == 0) {
-                author = parts.firstOrNull()?.jsonObject?.get("text")?.jsonObject?.get("content")?.jsonPrimitive?.contentOrNull.orEmpty()
-            } else {
-                parts.forEach { p ->
-                    val txt = p.jsonObject["text"]?.jsonObject?.get("content")?.jsonPrimitive?.contentOrNull.orEmpty()
-                    if (txt.contains("view", ignoreCase = true)) viewsText = txt
-                    else if (txt.contains("ago", ignoreCase = true) || txt.contains("streamed", ignoreCase = true)) uploaded = txt
+                author = parts.firstOrNull()?.jsonObject?.get("text")?.let(::readText).orEmpty()
+            }
+            parts.forEach { part ->
+                val partObject = part.jsonObject
+                val textElement = partObject["text"]
+                val txt = textElement?.let(::readText).orEmpty()
+                val accessibilityLabel = (textElement as? JsonObject)
+                    ?.get("accessibilityLabel")?.jsonPrimitive?.contentOrNull.orEmpty()
+                val iconName = partObject["leadingIcon"]?.jsonObject
+                    ?.get("name")?.jsonPrimitive?.contentOrNull
+                if (txt.contains("view", ignoreCase = true) ||
+                    accessibilityLabel.contains("view", ignoreCase = true) ||
+                    iconName == "PLAY_ARROW_OUTLINED"
+                ) {
+                    viewsText = txt.ifBlank { accessibilityLabel }
+                } else if (txt.contains("ago", ignoreCase = true) || txt.contains("streamed", ignoreCase = true)) {
+                    uploaded = txt
                 }
             }
         }
@@ -670,6 +681,7 @@ object InnerTubeFeedClient {
         if (durationText.equals("LIVE", ignoreCase = true)) return null
         val durationSec = parseDuration(durationText)
         if (AppSettingsStore.current.skipShortsInFeed && durationSec in 1..60) return null
+        val views = parseViews(viewsText)
         return VideoItem(
             id = id,
             title = title,
@@ -677,7 +689,7 @@ object InnerTubeFeedClient {
             thumbnail = thumb,
             uploaderAvatar = avatar,
             uploaderUrl = uploaderUrl,
-            views = parseViews(viewsText),
+            views = views,
             durationSec = durationSec,
             uploadedText = uploaded,
             isLive = false,
@@ -733,6 +745,11 @@ object InnerTubeFeedClient {
     private fun readText(el: JsonElement?): String {
         val obj = el as? JsonObject ?: return ""
         obj["simpleText"]?.jsonPrimitive?.contentOrNull?.let { return it }
+        obj["content"]?.jsonPrimitive?.contentOrNull?.let { return it }
+        obj["accessibility"]?.jsonObject
+            ?.get("accessibilityData")?.jsonObject
+            ?.get("label")?.jsonPrimitive?.contentOrNull
+            ?.takeIf { it.isNotBlank() }?.let { return it }
         val runs = obj["runs"] as? JsonArray ?: return ""
         return buildString {
             runs.forEach { r ->

@@ -6,9 +6,12 @@ import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.os.Build
 import android.util.Log
 import androidx.annotation.OptIn
+import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -356,6 +359,39 @@ class PlaybackService : MediaSessionService() {
         super.onCreate()
         ensureNotificationChannel()
 
+        val openAppIntent = PendingIntent.getActivity(
+            this,
+            0,
+            Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        if (PlayerBridge.isVideoActive) {
+            val metadata = PlayerBridge.currentMetadata
+            val title = metadata.title?.toString()?.takeIf { it.isNotBlank() }
+                ?: getString(R.string.app_name)
+            val artist = metadata.artist?.toString()?.takeIf { it.isNotBlank() }
+                ?: getString(R.string.notification_channel_name)
+            val notification = NotificationCompat.Builder(this, CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_stat_vision)
+                .setContentTitle(title)
+                .setContentText(artist)
+                .setContentIntent(openAppIntent)
+                .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setOnlyAlertOnce(true)
+                .setOngoing(true)
+                .setSilent(true)
+                .build()
+            ServiceCompat.startForeground(
+                this,
+                NOTIFICATION_ID,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK,
+            )
+        }
+
         val provider = DefaultMediaNotificationProvider.Builder(this)
             .setChannelId(CHANNEL_ID)
             .setChannelName(R.string.notification_channel_name)
@@ -368,14 +404,6 @@ class PlaybackService : MediaSessionService() {
 
         val rawPlayer = PlayerBridge.getOrCreatePlayer(this)
         val sessionPlayer = VisionSessionPlayer(rawPlayer)
-        val openAppIntent = PendingIntent.getActivity(
-            this,
-            0,
-            Intent(this, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            },
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
 
         val session = MediaSession.Builder(this, sessionPlayer)
             .setId("vision_main_session")
