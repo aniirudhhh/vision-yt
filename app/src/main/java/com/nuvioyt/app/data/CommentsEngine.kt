@@ -1,6 +1,7 @@
 package com.nuvioyt.app.data
 
 import android.util.Log
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.schabi.newpipe.extractor.NewPipe
@@ -31,6 +32,13 @@ data class CommentsPageResult(
     val disabled: Boolean,
     val nextPage: Page?,
     val sourceInfo: CommentsInfo?,
+    val failed: Boolean = false,
+)
+
+data class MoreCommentsPageResult(
+    val items: List<CommentItem>,
+    val nextPage: Page?,
+    val failed: Boolean = false,
 )
 
 /**
@@ -44,7 +52,7 @@ object CommentsEngine {
 
     suspend fun loadComments(videoId: String): CommentsPageResult = withContext(Dispatchers.IO) {
         val url = "https://www.youtube.com/watch?v=$videoId"
-        runCatching {
+        try {
             val info = CommentsInfo.getInfo(service, url)
             val mapped = info.relatedItems.filterIsInstance<CommentsInfoItem>().map { it.toCommentItem() }
             Log.d(TAG, "Loaded ${mapped.size} comments (total=${info.commentsCount}, disabled=${info.isCommentsDisabled}) for $videoId")
@@ -55,18 +63,28 @@ object CommentsEngine {
                 nextPage = info.nextPage,
                 sourceInfo = info,
             )
-        }.getOrElse { err ->
-            Log.w(TAG, "Failed loading comments for $videoId: ${err.message}")
-            CommentsPageResult(emptyList(), -1, false, null, null)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Log.w(TAG, "Failed loading comments for $videoId", error)
+            CommentsPageResult(emptyList(), -1, false, null, null, failed = true)
         }
     }
 
-    suspend fun loadMoreComments(info: CommentsInfo, page: Page): Pair<List<CommentItem>, Page?> =
+    suspend fun loadMoreComments(info: CommentsInfo, page: Page): MoreCommentsPageResult =
         withContext(Dispatchers.IO) {
-            runCatching {
+            try {
                 val more = CommentsInfo.getMoreItems(service, info, page)
-                more.items.filterIsInstance<CommentsInfoItem>().map { it.toCommentItem() } to more.nextPage
-            }.getOrDefault(emptyList<CommentItem>() to null)
+                MoreCommentsPageResult(
+                    items = more.items.filterIsInstance<CommentsInfoItem>().map { it.toCommentItem() },
+                    nextPage = more.nextPage,
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Log.w(TAG, "Failed loading more comments", error)
+                MoreCommentsPageResult(emptyList(), null, failed = true)
+            }
         }
 
     suspend fun loadReplies(info: CommentsInfo, repliesPage: Page): List<CommentItem> =

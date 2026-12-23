@@ -86,6 +86,7 @@ import com.nuvioyt.app.ui.components.DownloadQualitySheet
 import com.nuvioyt.app.ui.components.SaveToPlaylistSheet
 import com.nuvioyt.app.ui.components.UpdateBottomSheet
 import com.nuvioyt.app.ui.components.VideoOptionsSheet
+import com.nuvioyt.app.ui.components.VideoOptionsOrigin
 import com.nuvioyt.app.ui.components.VisionIcons
 import com.nuvioyt.app.ui.nuvio.components.NuvioFloatingBottomSheet
 import com.nuvioyt.app.ui.nuvio.components.NuvioSheetActionRow
@@ -172,6 +173,8 @@ private fun NuvioYTAppRoot(isInPip: Boolean) {
     if (activePlaylistId != null) lastRenderedPlaylistId = activePlaylistId
     var homeScrollToTopToken by remember { mutableIntStateOf(0) }
     var optionsTarget by remember { mutableStateOf<VideoItem?>(null) }
+    var optionsOrigin by remember { mutableStateOf(VideoOptionsOrigin.FEED) }
+    var optionsPlaylistId by remember { mutableStateOf<String?>(null) }
     var playlistTarget by remember { mutableStateOf<VideoItem?>(null) }
     var downloadTarget by remember { mutableStateOf<VideoItem?>(null) }
     var downloadBundle by remember { mutableStateOf<StreamBundle?>(null) }
@@ -199,18 +202,16 @@ private fun NuvioYTAppRoot(isInPip: Boolean) {
             onLibraryChanged = { libraryRefreshToken++ },
         )
     }
-    val tasteProfile by TasteStore.profileFlow.collectAsState()
-    val continueWatching = remember(tasteProfile.history, tasteProfile.watchPositions) {
-        tasteProfile.history.firstOrNull { item ->
-            val savedMs = tasteProfile.watchPositions[item.id] ?: 0L
-            val durationMs = item.durationSec * 1000L
-            !item.isLive &&
-                durationMs > 0L &&
-                savedMs >= 5_000L &&
-                savedMs < durationMs - 10_000L &&
-                savedMs.toFloat() / durationMs.toFloat() < 0.94f
-        }
+    fun openVideoOptions(
+        item: VideoItem,
+        origin: VideoOptionsOrigin = VideoOptionsOrigin.FEED,
+        playlistId: String? = null,
+    ) {
+        optionsTarget = item
+        optionsOrigin = origin
+        optionsPlaylistId = playlistId
     }
+    val isTasteStoreInitialized by TasteStore.isInitialized.collectAsState()
     DisposableEffect(playerHost) {
         onDispose { playerHost.dispose() }
     }
@@ -244,9 +245,10 @@ private fun NuvioYTAppRoot(isInPip: Boolean) {
     }
 
     LaunchedEffect(Unit) {
+        TasteStore.awaitInitialized()
         loadFeeds()
         if (!playerHost.hasActiveVideo) {
-            continueWatching?.let { item ->
+            TasteStore.profile.continueWatching?.let { item ->
                 playerHost.openVideo(item, startMinimized = true, startPaused = true)
             }
         }
@@ -337,7 +339,7 @@ private fun NuvioYTAppRoot(isInPip: Boolean) {
                                 onProfileClick = { showProfileModal = true },
                                 onPlayVideo = { playerHost.openVideo(it) },
                                 onOpenChannel = { activeChannel = it },
-                                onMoreClick = { optionsTarget = it },
+                                onMoreClick = { openVideoOptions(it) },
                             )
                             if (!isOnline) {
                                 val hasHomeItems = !feeds?.forYou.isNullOrEmpty()
@@ -465,7 +467,7 @@ private fun NuvioYTAppRoot(isInPip: Boolean) {
                                 feeds = feeds,
                                 onPlayVideo = { playerHost.openVideo(it) },
                                 onOpenChannel = { activeChannel = it },
-                                onMoreClick = { optionsTarget = it },
+                                onMoreClick = { openVideoOptions(it) },
                             )
                         }
                     }
@@ -483,7 +485,7 @@ private fun NuvioYTAppRoot(isInPip: Boolean) {
                                 onPlayVideo = { playerHost.openVideo(it) },
                                 onOpenChannel = { activeChannel = it },
                                 onExploreClick = { selectTab(1) },
-                                onMoreClick = { optionsTarget = it },
+                                onMoreClick = { openVideoOptions(it) },
                             )
                         }
                     }
@@ -504,7 +506,9 @@ private fun NuvioYTAppRoot(isInPip: Boolean) {
                                 onPlayPlaylist = { items, idx -> playerHost.openPlaylist(items, idx) },
                                 onOpenPlaylist = { activePlaylistId = it },
                                 onOpenChannel = { activeChannel = it },
-                                onMoreClick = { optionsTarget = it },
+                                onMoreClick = { item, origin, playlistId ->
+                                    openVideoOptions(item, origin, playlistId)
+                                },
                             )
                         }
                     }
@@ -662,6 +666,9 @@ private fun NuvioYTAppRoot(isInPip: Boolean) {
                         scope.launch { PartyRepository.join(code, cleanName, playerHost) }
                     },
                     onLeave = { scope.launch { PartyRepository.leave() } },
+                    onSendMessage = { message ->
+                        scope.launch { PartyRepository.sendChatMessage(message) }
+                    },
                     onShare = { code ->
                         val sendIntent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
                             type = "text/plain"
@@ -729,7 +736,7 @@ private fun NuvioYTAppRoot(isInPip: Boolean) {
                         playlistId = plId,
                         onPlayPlaylist = { items, idx -> playerHost.openPlaylist(items, idx) },
                         onOpenChannel = { activeChannel = it },
-                        onMoreClick = { optionsTarget = it },
+                        onMoreClick = { openVideoOptions(it) },
                         onClose = { activePlaylistId = null },
                     )
                 }
@@ -745,7 +752,7 @@ private fun NuvioYTAppRoot(isInPip: Boolean) {
                 subscriptionsVersion = subscriptionsVersion,
                 onOpenChannel = { activeChannel = it },
                 onSubscriptionsChanged = { subscriptionsVersion++ },
-                onMoreClick = { optionsTarget = it },
+                onMoreClick = { openVideoOptions(it) },
                 onExpandFractionChanged = { playerExpandState.floatValue = it },
             )
         }
@@ -754,6 +761,8 @@ private fun NuvioYTAppRoot(isInPip: Boolean) {
             optionsTarget?.let { target ->
                 VideoOptionsSheet(
                     item = target,
+                    origin = optionsOrigin,
+                    playlistId = optionsPlaylistId,
                     onDismiss = { optionsTarget = null },
                     onPlayNext = { playerHost.playNextInQueue(target) },
                     onPlayLast = { playerHost.addLastInQueue(target) },
@@ -805,6 +814,22 @@ private fun NuvioYTAppRoot(isInPip: Boolean) {
             }
 
             UpdateBottomSheet()
+        }
+
+        if (!isTasteStoreInitialized) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(palette.background)
+                    .clickable {},
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "Loading your library…",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = palette.textMuted,
+                )
+            }
         }
     }
 }

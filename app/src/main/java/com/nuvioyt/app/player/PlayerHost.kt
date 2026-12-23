@@ -235,6 +235,10 @@ class PlayerHost(
         get() = currentIndex + 1 < queue.size
 
     private val playerListener = object : Player.Listener {
+        override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+            if (!playWhenReady) currentItem?.let { TasteStore.clearContinueWatching(it.id) }
+        }
+
         override fun onIsPlayingChanged(playing: Boolean) {
             isPlaying = playing
         }
@@ -344,6 +348,9 @@ class PlayerHost(
                 startStallWatchdog()
             } else if (playbackState == Player.STATE_ENDED || playbackState == Player.STATE_IDLE) {
                 stallWatchdogJob?.cancel()
+            }
+            if (playbackState == Player.STATE_ENDED) {
+                currentItem?.let { TasteStore.clearContinueWatching(it.id) }
             }
             if (playbackState == Player.STATE_ENDED) {
                 if (sleepTimerRemainingSec == -1) {
@@ -871,7 +878,11 @@ class PlayerHost(
         }
         if (item != null && !item.isLive && dur > 0L && kotlin.math.abs(pos - lastSavedPosMs) >= 5_000L) {
             lastSavedPosMs = pos
-            TasteStore.recordPosition(item.id, pos, dur)
+            if (exoPlayer.playWhenReady) {
+                TasteStore.recordContinueWatching(item, pos, dur)
+            } else {
+                TasteStore.recordPosition(item.id, pos, dur)
+            }
         }
         // Silently pre-warm a fresh URL once a VISIONOS stream passes 38s age,
         // so YouTube's ~48–64s Range 403 cutoff recovers instantly instead of pausing ~1.5s.
@@ -929,6 +940,7 @@ class PlayerHost(
 
     fun close() {
         persistCurrentPosition()
+        currentItem?.let { TasteStore.clearContinueWatching(it.id) }
         loadJob?.cancel()
         stallWatchdogJob?.cancel()
         prewarmJob?.cancel()

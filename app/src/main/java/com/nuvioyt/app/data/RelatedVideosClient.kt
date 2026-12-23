@@ -38,6 +38,7 @@ data class RelatedChip(
 data class WatchNextPayload(
     val chips: List<RelatedChip>,
     val videos: List<VideoItem>,
+    val continuationToken: String? = null,
 )
 
 /**
@@ -100,7 +101,11 @@ object RelatedVideosClient {
                     buildFallbackChips(author, title)
                 }
                 Log.d(TAG, "WatchNext $videoId -> ${chips.size} chips (${chips.joinToString { it.label }}), ${videos.size} videos")
-                WatchNextPayload(chips = chips, videos = videos)
+                WatchNextPayload(
+                    chips = chips,
+                    videos = videos,
+                    continuationToken = findContinuationToken(findSecondaryResults(root)),
+                )
             }
         }.getOrElse { err ->
             Log.w(TAG, "WatchNext failed for $videoId: ${err.message}")
@@ -118,6 +123,51 @@ object RelatedVideosClient {
         }
         result
     }
+
+    suspend fun fetchNextWatchNext(videoId: String, continuationToken: String): WatchNextPayload =
+        withContext(Dispatchers.IO) {
+            if (continuationToken.isBlank()) {
+                return@withContext WatchNextPayload(emptyList(), emptyList())
+            }
+            val cookies = if (YouTubeCookieStore.isConnected.value) YouTubeCookieStore.cookieHeader() else ""
+            val authHeader = if (cookies.isNotBlank()) YouTubeCookieStore.buildSapisidAuthHeader(ORIGIN) else null
+            val (apiKey, clientVersion) = InnerTubeFeedClient.getClientConfig(cookies)
+            val endpoint = if (apiKey.isNotBlank()) {
+                "$NEXT_ENDPOINT?key=$apiKey&prettyPrint=false"
+            } else {
+                "$NEXT_ENDPOINT?prettyPrint=false"
+            }
+            val bodyJson = buildJsonObject {
+                put("continuation", continuationToken)
+                put("context", buildJsonObject {
+                    put("client", buildJsonObject {
+                        put("clientName", "WEB")
+                        put("clientVersion", clientVersion)
+                        put("hl", "en")
+                        put("gl", "IN")
+                    })
+                })
+            }.toString()
+            runCatching {
+                val request = buildNextRequest(endpoint, bodyJson, videoId, clientVersion, cookies, authHeader)
+                YouTubeEngine.httpClient.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) {
+                        Log.w(TAG, "Watch-next continuation HTTP ${response.code} for $videoId")
+                        return@use WatchNextPayload(emptyList(), emptyList())
+                    }
+                    val root = json.parseToJsonElement(response.body.string()) as? JsonObject
+                        ?: return@use WatchNextPayload(emptyList(), emptyList())
+                    WatchNextPayload(
+                        chips = emptyList(),
+                        videos = InnerTubeFeedClient.parseVideos(root).filter { it.id != videoId },
+                        continuationToken = findContinuationToken(root),
+                    )
+                }
+            }.getOrElse { error ->
+                Log.w(TAG, "Watch-next continuation failed for $videoId: ${error.message}")
+                WatchNextPayload(emptyList(), emptyList())
+            }
+        }
 
     suspend fun fetchChipVideos(
         videoId: String,
@@ -343,6 +393,33 @@ object RelatedVideosClient {
             is JsonArray -> {
                 for (el in node) {
                     val found = findToken(el)
+                    if (found != null) return found
+                }
+                null
+            }
+            else -> null
+        }
+    }
+
+    private fun findContinuationToken(node: JsonElement?): String? {
+        if (node == null) return null
+        return when (node) {
+            is JsonObject -> {
+                val token = (node["continuationCommand"] as? JsonObject)
+                    ?.get("token")
+                    ?.jsonPrimitive
+                    ?.contentOrNull
+                if (!token.isNullOrBlank()) return token
+                for ((key, value) in node) {
+                    if (key == "comments" || key == "engagementPanels") continue
+                    val found = findContinuationToken(value)
+                    if (found != null) return found
+                }
+                null
+            }
+            is JsonArray -> {
+                for (value in node) {
+                    val found = findContinuationToken(value)
                     if (found != null) return found
                 }
                 null

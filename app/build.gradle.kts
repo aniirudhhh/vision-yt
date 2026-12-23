@@ -33,8 +33,8 @@ android {
         applicationId = "com.nuvioyt.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 29
-        versionName = "0.2.9-beta.3"
+        versionCode = 30
+        versionName = "0.2.9"
         buildConfigField("String", "SUPABASE_URL", buildConfigString(supabaseUrl))
         buildConfigField("String", "SUPABASE_PUBLISHABLE_KEY", buildConfigString(supabasePublishableKey))
     }
@@ -120,6 +120,7 @@ dependencies {
     implementation("androidx.activity:activity-compose:1.13.0")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.10.0")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.10.0")
+    implementation("androidx.work:work-runtime-ktx:2.10.5")
 
     // Real Nuvio frosted liquid-glass backdrop blur
     implementation("dev.chrisbanes.haze:haze:1.7.3")

@@ -303,7 +303,7 @@ fun DownloadQualitySheet(
                                 badge = audioLabel,
                                 sizeText = DownloadStore.formatBytes(est),
                                 onClick = {
-                                    DownloadStore.startDownload(video, audioSource, audioOnly = true, durationSec = durationSec)
+                                    DownloadStore.enqueueDownload(video, audioSource, audioOnly = true, durationSec = durationSec)
                                 },
                             )
                         }
@@ -319,7 +319,7 @@ fun DownloadQualitySheet(
                                     badge = opt.codecHint.ifBlank { if (opt.isAdaptive) "DASH" else "MP4" },
                                     sizeText = DownloadStore.formatBytes(est),
                                     onClick = {
-                                        DownloadStore.startDownload(video, opt, audioOnly = false, durationSec = durationSec)
+                                        DownloadStore.enqueueDownload(video, opt, audioOnly = false, durationSec = durationSec)
                                     },
                                 )
                             }

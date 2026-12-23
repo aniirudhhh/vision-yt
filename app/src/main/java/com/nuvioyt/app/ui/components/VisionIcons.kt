@@ -63,6 +63,7 @@ import me.rerere.hugeicons.stroke.Touch01
 import me.rerere.hugeicons.stroke.User
 import me.rerere.hugeicons.stroke.UserBlock01
 import me.rerere.hugeicons.stroke.UserCircle02
+import me.rerere.hugeicons.stroke.UserGroup
 import me.rerere.hugeicons.stroke.VolumeHigh
 import me.rerere.hugeicons.stroke.VolumeOff
 import me.rerere.hugeicons.stroke.WifiOff01
@@ -104,6 +105,7 @@ object VisionIcons {
     val Playlist: ImageVector get() = HugeIcons.PlayList
     val Lyrics: ImageVector get() = HugeIcons.Subtitle
     val Comments: ImageVector get() = HugeIcons.BubbleChat
+    val WatchParty: ImageVector get() = HugeIcons.UserGroup
 
     val ThumbUp: ImageVector get() = HugeIcons.ThumbsUp
     val ThumbDown: ImageVector get() = HugeIcons.ThumbsDown

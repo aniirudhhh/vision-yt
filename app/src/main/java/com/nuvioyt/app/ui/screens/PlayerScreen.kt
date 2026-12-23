@@ -27,6 +27,8 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
@@ -159,6 +161,8 @@ import com.nuvioyt.app.ui.nuvio.theme.NuvioRadius
 import com.nuvioyt.app.ui.nuvio.theme.NuvioSurfaceEdge
 import com.nuvioyt.app.ui.nuvio.theme.nuvioPalette
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -325,6 +329,9 @@ fun PlayerScreen(
     }
     var selectedChipId by remember(currentItem.id) { mutableStateOf(relatedChips.firstOrNull()?.id ?: "all") }
     var watchNextVideos by remember(currentItem.id) { mutableStateOf<List<VideoItem>>(emptyList()) }
+    var nextRelatedToken by remember(currentItem.id) { mutableStateOf<String?>(null) }
+    var isLoadingMoreRelated by remember(currentItem.id) { mutableStateOf(false) }
+    val requestedRelatedTokens = remember(currentItem.id) { mutableSetOf<String>() }
     var chipFilteredVideos by remember(currentItem.id) { mutableStateOf<List<VideoItem>?>(null) }
     var isLoadingChipVideos by remember(currentItem.id) { mutableStateOf(false) }
 
@@ -351,6 +358,7 @@ fun PlayerScreen(
         if (payload.videos.isNotEmpty()) {
             watchNextVideos = payload.videos
         }
+        nextRelatedToken = payload.continuationToken
     }
 
     // Combined "All" pool (prefers real Watch-Next items, falls back to bundle/queue related)
@@ -387,6 +395,35 @@ fun PlayerScreen(
         if (selectedChipId == chip.id) {
             chipFilteredVideos = fetched
             isLoadingChipVideos = false
+        }
+    }
+
+    LaunchedEffect(activeChip?.id, currentItem.id, nextRelatedToken) {
+        if (activeChip?.kind != RelatedChipKind.ALL) return@LaunchedEffect
+        while (true) {
+            snapshotFlow {
+                val layout = portraitListState.layoutInfo
+                val lastVisible = layout.visibleItemsInfo.lastOrNull()?.index ?: -1
+                layout.totalItemsCount > 0 && lastVisible >= layout.totalItemsCount - 5
+            }.first { it }
+            val token = nextRelatedToken ?: return@LaunchedEffect
+            if (!requestedRelatedTokens.add(token)) return@LaunchedEffect
+            isLoadingMoreRelated = true
+            val page = try {
+                RelatedVideosClient.fetchNextWatchNext(currentItem.id, token)
+            } catch (cancelled: CancellationException) {
+                requestedRelatedTokens.remove(token)
+                throw cancelled
+            } finally {
+                isLoadingMoreRelated = false
+            }
+            if (page.videos.isNotEmpty()) {
+                watchNextVideos = (watchNextVideos + page.videos).distinctBy { it.id }
+            }
+            nextRelatedToken = page.continuationToken
+            if (page.continuationToken == null) {
+                return@LaunchedEffect
+            }
         }
     }
 
@@ -494,6 +531,7 @@ fun PlayerScreen(
     // Back only intercepts when expanded (or fullscreen/locked) — NOT when minimized!
     BackHandler(enabled = !isInPip && !host.isMinimized) {
         when {
+            showWatchPartySheet && isLandscape -> showWatchPartySheet = false
             isLocked -> {
                 controlsVisible = true
                 bumpInteraction()
@@ -579,10 +617,17 @@ fun PlayerScreen(
 
     // Fullscreen landscape (only when expanded)
     if (isLandscape) {
-        Box(
+        val landscapePartyPanelWidth = minOf(420.dp, configuration.screenWidthDp.dp * 0.45f)
+        Row(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black)
+                .background(Color.Black),
+        ) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .background(Color.Black)
                 .pointerInput(isLocked) {
                     detectTapGestures(
                         onPress = {
@@ -626,9 +671,8 @@ fun PlayerScreen(
                     )
                 }
                 .pointerInput(isLocked) {
-                    if (isLocked) return@pointerInput
                     awaitEachGesture {
-                        val down = awaitFirstDown()
+                        val down = awaitFirstDown(requireUnconsumed = false)
                         val w = size.width.toFloat().takeIf { it > 0f } ?: return@awaitEachGesture
                         val h = size.height.toFloat().takeIf { it > 0f } ?: return@awaitEachGesture
                         val edgePad = h * 0.16f
@@ -636,6 +680,8 @@ fun PlayerScreen(
                         val allowSideSwipes = !inVertEdge && AppSettingsStore.current.fullscreenSwipeGestures
                         val isBrightnessSide = allowSideSwipes && down.position.x < w * 0.35f
                         val isVolumeSide = allowSideSwipes && down.position.x > w * 0.65f
+                        val isCenterSwipe = !inVertEdge &&
+                            down.position.x in (w * 0.35f)..(w * 0.65f)
                         val horizEdge = w * 0.08f
                         val inBackEdge = down.position.x < horizEdge || down.position.x > w - horizEdge
 
@@ -660,12 +706,14 @@ fun PlayerScreen(
                             totalDy += delta.y
                             if (mode == 0) {
                                 val slop = viewConfiguration.touchSlop
-                                val horiz = !holdSpeedActive && !inBackEdge && abs(totalDx) > slop * 2.0f && abs(totalDx) > abs(totalDy) * 1.6f
+                                val horiz = !latestIsLocked.value && !holdSpeedActive && !inBackEdge &&
+                                    abs(totalDx) > slop * 2.0f && abs(totalDx) > abs(totalDy) * 1.6f
                                 val vert = !holdSpeedActive && abs(totalDy) > slop * 2.2f && abs(totalDy) > abs(totalDx) * 1.6f
                                 mode = when {
                                     horiz && !latestIsLive.value -> 1
-                                    vert && isBrightnessSide -> 2
-                                    vert && isVolumeSide -> 3
+                                    vert && isCenterSwipe && totalDy > 0f -> 4
+                                    vert && !latestIsLocked.value && isBrightnessSide -> 2
+                                    vert && !latestIsLocked.value && isVolumeSide -> 3
                                     else -> 0
                                 }
                                 if (mode == 0) continue
@@ -704,24 +752,25 @@ fun PlayerScreen(
                                     gestureFeedback = NuvioGestureFeedback.Volume(next)
                                     feedbackTick++
                                 }
+                                4 -> Unit
                             }
                             change.consume()
                         }
                         if (mode == 1 && !holdSpeedActive) host.seekTo(previewPos)
+                        if (mode == 4 && totalDy >= h * 0.16f) {
+                            controlsVisible = true
+                            bumpInteraction()
+                            setFullscreen(false)
+                        }
                     }
                 },
-        ) {
+            ) {
             sharedPlayerView()
             NuvioPlayerGestureOverlay(feedback = gestureFeedback, horizontalPadding = 20.dp)
             val safeMod = Modifier.windowInsetsPadding(WindowInsets.displayCutout)
             if (isLocked) {
                 NuvioLockedPlayerOverlay(
-                    displayedPositionMs = scrubPosMs ?: host.positionMs,
-                    durationMs = host.durationMs,
-                    bufferedPositionMs = host.bufferedMs,
-                    showRemainingTime = showRemainingTime,
                     showOverlay = controlsVisible,
-                    horizontalPadding = 24.dp,
                     onUnlock = {
                         isLocked = false
                         controlsVisible = true
@@ -729,6 +778,23 @@ fun PlayerScreen(
                     },
                     modifier = safeMod,
                 )
+                if (host.bundle?.isLive != true) {
+                    YouTubeEdgeProgressBar(
+                        positionProvider = { scrubPosMs ?: host.positionMs },
+                        durationMs = host.durationMs,
+                        bufferedProvider = { host.bufferedMs },
+                        sponsorSegments = if (appSettings.sponsorBlockEnabled) host.sponsorSegments else emptyList(),
+                        chapters = host.chapters,
+                        controlsVisible = controlsVisible,
+                        interactive = false,
+                        accentColor = palette.accent,
+                        onScrubChange = {},
+                        onScrubFinished = {},
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .windowInsetsPadding(WindowInsets.displayCutout),
+                    )
+                }
             } else {
                 NuvioPlayerControlsShell(
                     title = host.bundle?.title ?: currentItem.title,
@@ -764,6 +830,8 @@ fun PlayerScreen(
                     onSkipPrevious = { host.skipPrevious() },
                     onSkipNext = { host.skipNext() },
                     onSettingsClick = { showPlayerSettingsSheet = true },
+                    onPartyClick = { showWatchPartySheet = !showWatchPartySheet },
+                    partyActive = partyState.session != null,
                     onChaptersClick = { showChaptersSheet = true },
                     onQualityClick = { showQualitySheet = true },
                     onSpeedClick = { showSpeedSheet = true },
@@ -780,6 +848,53 @@ fun PlayerScreen(
                     onScrubFinished = { pos -> host.seekTo(pos); scrubPosMs = null; bumpInteraction() },
                     horizontalPadding = 20.dp,
                     modifier = safeMod,
+                )
+            }
+        }
+            AnimatedVisibility(
+                visible = showWatchPartySheet,
+                enter = fadeIn(tween(160)) + expandHorizontally(
+                    expandFrom = Alignment.End,
+                    animationSpec = tween(220),
+                ),
+                exit = fadeOut(tween(120)) + shrinkHorizontally(
+                    shrinkTowards = Alignment.End,
+                    animationSpec = tween(180),
+                ),
+            ) {
+                WatchPartyLandscapePanel(
+                    state = partyState,
+                    isConfigured = PartyRepository.isConfigured,
+                    initialDisplayName = appSettings.partyDisplayName,
+                    onDismiss = { showWatchPartySheet = false },
+                    onCreate = { displayName ->
+                        val cleanName = displayName.trim()
+                        AppSettingsStore.update { it.copy(partyDisplayName = cleanName) }
+                        scope.launch { PartyRepository.create(cleanName, currentItem, host) }
+                    },
+                    onJoin = { code, displayName ->
+                        val cleanName = displayName.trim()
+                        AppSettingsStore.update { it.copy(partyDisplayName = cleanName) }
+                        scope.launch { PartyRepository.join(code, cleanName, host) }
+                    },
+                    onLeave = { scope.launch { PartyRepository.leave() } },
+                    onSendMessage = { message ->
+                        scope.launch { PartyRepository.sendChatMessage(message) }
+                    },
+                    onShare = { code ->
+                        val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_SUBJECT, "Watch Party: ${currentItem.title}")
+                            putExtra(
+                                Intent.EXTRA_TEXT,
+                                "Join my Nuvio Watch Party with code $code.\n${currentItem.title}\nhttps://youtu.be/${currentItem.id}",
+                            )
+                        }
+                        context.startActivity(Intent.createChooser(sendIntent, "Share Watch Party"))
+                    },
+                    modifier = Modifier
+                        .width(landscapePartyPanelWidth)
+                        .fillMaxHeight(),
                 )
             }
         }
@@ -1260,6 +1375,20 @@ fun PlayerScreen(
                                 ),
                             )
                         }
+                        if (isLoadingMoreRelated) {
+                            item(key = "related_load_more") {
+                                Box(
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    CircularProgressIndicator(
+                                        color = palette.accent,
+                                        strokeWidth = 2.dp,
+                                        modifier = Modifier.size(22.dp),
+                                    )
+                                }
+                            }
+                        }
                     }
                         }
                     }
@@ -1376,16 +1505,18 @@ fun PlayerScreen(
                                     }
                                 },
                             )
-                        } else if (!isLocked) {
-                            // Expanded portrait: drag down smoothly morphs 1:1 into floating mini-player!
+                        } else {
+                            // Center swipes switch fullscreen; downward swipes elsewhere can still minimize.
                             awaitEachGesture {
-                                val down = awaitFirstDown()
+                                val down = awaitFirstDown(requireUnconsumed = false)
                                 val w = size.width.toFloat().takeIf { it > 0f } ?: return@awaitEachGesture
+                                val h = size.height.toFloat().takeIf { it > 0f } ?: return@awaitEachGesture
                                 val horizEdge = w * 0.08f
                                 val inBackEdge = down.position.x < horizEdge || down.position.x > w - horizEdge
+                                val isCenterSwipe = down.position.x in (w * 0.2f)..(w * 0.8f)
                                 var totalDx = 0f
                                 var totalDy = 0f
-                                var mode = 0 // 0=none, 1=seek, 2=collapse-morph
+                                var mode = 0 // 0=none, 1=seek, 2=collapse-morph, 3=fullscreen
                                 val basePos = latestPositionMs.value
                                 var previewPos = basePos
 
@@ -1398,9 +1529,14 @@ fun PlayerScreen(
                                     totalDy += d.y
                                     if (mode == 0) {
                                         val slop = viewConfiguration.touchSlop
-                                        val horiz = !holdSpeedActive && !inBackEdge && abs(totalDx) > slop * 2f && abs(totalDx) > abs(totalDy) * 1.5f
-                                        val vertDown = !holdSpeedActive && totalDy > slop * 1.6f && abs(totalDy) > abs(totalDx) * 1.3f
+                                        val horiz = !isLocked && !holdSpeedActive && !inBackEdge &&
+                                            abs(totalDx) > slop * 2f && abs(totalDx) > abs(totalDy) * 1.5f
+                                        val vertDown = !isLocked && !holdSpeedActive && totalDy > slop * 1.6f &&
+                                            abs(totalDy) > abs(totalDx) * 1.3f
+                                        val vertUp = !holdSpeedActive && totalDy < -slop * 1.6f &&
+                                            abs(totalDy) > abs(totalDx) * 1.3f
                                         mode = when {
+                                            vertUp && isCenterSwipe -> 3
                                             vertDown -> 2
                                             horiz && !latestIsLive.value -> 1
                                             else -> 0
@@ -1424,6 +1560,7 @@ fun PlayerScreen(
                                             val nextExpand = (1f - (totalDy / collapseDistancePx)).coerceIn(0f, 1f)
                                             scope.launch { expandAnim.snapTo(nextExpand) }
                                         }
+                                        3 -> Unit
                                     }
                                     change.consume()
                                 }
@@ -1440,6 +1577,13 @@ fun PlayerScreen(
                                                     spring(dampingRatio = 0.88f, stiffness = Spring.StiffnessMediumLow),
                                                 )
                                             }
+                                        }
+                                    }
+                                    3 -> {
+                                        if (totalDy <= -h * 0.16f && expandAnim.value > 0.9f) {
+                                            controlsVisible = true
+                                            bumpInteraction()
+                                            setFullscreen(true)
                                         }
                                     }
                                 }
@@ -1505,12 +1649,7 @@ fun PlayerScreen(
                         NuvioPlayerGestureOverlay(feedback = gestureFeedback, horizontalPadding = 10.dp)
                         if (isLocked) {
                             NuvioLockedPlayerOverlay(
-                                displayedPositionMs = scrubPosMs ?: host.positionMs,
-                                durationMs = host.durationMs,
-                                bufferedPositionMs = host.bufferedMs,
-                                showRemainingTime = showRemainingTime,
                                 showOverlay = controlsVisible,
-                                horizontalPadding = 14.dp,
                                 onUnlock = {
                                     isLocked = false
                                     controlsVisible = true
@@ -1907,7 +2046,7 @@ fun PlayerScreen(
         )
     }
 
-    if (showWatchPartySheet) {
+    if (showWatchPartySheet && !isLandscape) {
         WatchPartySheet(
             state = partyState,
             isConfigured = PartyRepository.isConfigured,
@@ -1924,6 +2063,9 @@ fun PlayerScreen(
                 scope.launch { PartyRepository.join(code, cleanName, host) }
             },
             onLeave = { scope.launch { PartyRepository.leave() } },
+            onSendMessage = { message ->
+                scope.launch { PartyRepository.sendChatMessage(message) }
+            },
             onShare = { code ->
                 val sendIntent = Intent(Intent.ACTION_SEND).apply {
                     type = "text/plain"

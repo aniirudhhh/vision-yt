@@ -29,7 +29,14 @@ import com.nuvioyt.app.MainActivity
 import com.nuvioyt.app.R
 import com.nuvioyt.app.data.QualityOption
 import com.nuvioyt.app.data.StreamBundle
+import com.nuvioyt.app.data.TasteStore
 import com.nuvioyt.app.data.VideoItem
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
 /**
  * Shared singleton bridge so MainActivity, PlayerHost, and PlaybackService (background audio,
@@ -38,6 +45,7 @@ import com.nuvioyt.app.data.VideoItem
  */
 object PlayerBridge {
     private const val TAG = "VisionMediaSession"
+    private val shutdownScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
     @Volatile
     private var exoPlayer: ExoPlayer? = null
@@ -100,6 +108,18 @@ object PlayerBridge {
         activeIsMinimized = false
         activeIsSaved = false
         activeReaction = 0
+    }
+
+    fun persistContinueWatchingIfPlaying() {
+        val item = activeQueue.getOrNull(activeIndex) ?: return
+        val player = exoPlayer ?: return
+        val duration = player.duration.takeIf { it > 0L } ?: item.durationSec * 1000L
+        if (item.isLive || duration <= 0L || !player.playWhenReady) return
+        TasteStore.recordContinueWatching(
+            item = item,
+            posMs = player.currentPosition.coerceAtLeast(0L),
+            durationMs = duration,
+        )
     }
 
     @Volatile
@@ -189,18 +209,25 @@ object PlayerBridge {
 
     fun stopAndKillService(context: Context) {
         val appCtx = context.applicationContext
+        persistContinueWatchingIfPlaying()
         val svc = activeService
-        activeService = null
-        releasePlayer()
-        runCatching {
-            val nm = appCtx.getSystemService(NotificationManager::class.java)
-            nm?.cancel(PlaybackService.NOTIFICATION_ID)
-        }
         if (svc != null) {
-            runCatching { svc.stopForeground(android.app.Service.STOP_FOREGROUND_REMOVE) }
-            runCatching { svc.stopSelf() }
+            svc.stopAfterContinueWatchingSaved()
+            return
         }
-        runCatching { appCtx.stopService(Intent(appCtx, PlaybackService::class.java)) }
+
+        shutdownScope.launch {
+            try {
+                TasteStore.flushPersistence()
+            } catch (error: Exception) {
+                Log.w(TAG, "Continue Watching persistence failed during shutdown", error)
+            }
+            releasePlayer()
+            runCatching {
+                appCtx.getSystemService(NotificationManager::class.java)?.cancel(PlaybackService.NOTIFICATION_ID)
+            }
+            appCtx.stopService(Intent(appCtx, PlaybackService::class.java))
+        }
     }
 
     fun releasePlayer() {
@@ -240,6 +267,31 @@ class PlaybackService : MediaSessionService() {
     private var mediaSession: MediaSession? = null
     private var isUpdatingNotification = false
     private var lastNotificationUpdateMs = 0L
+    private val shutdownScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var shutdownJob: Job? = null
+
+    internal fun stopAfterContinueWatchingSaved() {
+        if (shutdownJob?.isActive == true) return
+        shutdownJob = shutdownScope.launch {
+            try {
+                TasteStore.flushPersistence()
+            } catch (error: Exception) {
+                Log.w(TAG, "Continue Watching persistence failed during shutdown", error)
+            }
+            PlayerBridge.activeService = null
+            mediaSession?.let {
+                runCatching { removeSession(it) }
+                runCatching { it.release() }
+            }
+            mediaSession = null
+            PlayerBridge.releasePlayer()
+            runCatching {
+                getSystemService(NotificationManager::class.java)?.cancel(NOTIFICATION_ID)
+            }
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+        }
+    }
 
     private inner class VisionSessionPlayer(player: Player) : ForwardingPlayer(player) {
         override fun getAvailableCommands(): Player.Commands {
@@ -384,21 +436,12 @@ class PlaybackService : MediaSessionService() {
     override fun onTaskRemoved(rootIntent: Intent?) {
         // Stop playback & tear down the media session immediately when swiped from Recents
         // (Home press / screen off do NOT trigger onTaskRemoved, so background playback & Now Bar stay intact.)
-        PlayerBridge.activeService = null
-        mediaSession?.let {
-            runCatching { removeSession(it) }
-            runCatching { it.release() }
-        }
-        mediaSession = null
-        PlayerBridge.releasePlayer()
-        runCatching {
-            getSystemService(NotificationManager::class.java)?.cancel(NOTIFICATION_ID)
-        }
-        stopForeground(STOP_FOREGROUND_REMOVE)
-        stopSelf()
+        PlayerBridge.persistContinueWatchingIfPlaying()
+        stopAfterContinueWatchingSaved()
     }
 
     override fun onDestroy() {
+        shutdownScope.cancel()
         PlayerBridge.activeService = null
         mediaSession?.let {
             runCatching { removeSession(it) }

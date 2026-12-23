@@ -1,18 +1,27 @@
 package com.nuvioyt.app.data
 
 import android.content.Context
+import android.util.Log
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
 
 @Serializable
 data class LocalPlaylist(
@@ -34,6 +43,7 @@ data class TasteProfile(
     val lastHeroId: String? = null,
     val subscribedChannels: List<SubscribedChannel> = emptyList(),
     val watchPositions: Map<String, Long> = emptyMap(),
+    val continueWatching: VideoItem? = null,
     // On-device recommendation brain (inspired by FlowNeuroEngine — Flow Android Client)
     val topicScores: Map<String, Float> = emptyMap(),
     val topicLastServedMs: Map<String, Long> = emptyMap(),
@@ -66,10 +76,17 @@ object TasteStore {
     )
 
     private val json = Json { ignoreUnknownKeys = true; prettyPrint = false }
+    private val persistenceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val persistenceMutex = Mutex()
+    private val persistenceRevision = AtomicLong()
+    @Volatile
+    private var pendingPersistence: Job? = null
     private var file: File? = null
 
     private val _profileFlow = MutableStateFlow(TasteProfile())
     val profileFlow: StateFlow<TasteProfile> = _profileFlow.asStateFlow()
+    private val _isInitialized = MutableStateFlow(false)
+    val isInitialized: StateFlow<Boolean> = _isInitialized.asStateFlow()
 
     @Volatile
     var profile: TasteProfile = TasteProfile()
@@ -78,18 +95,58 @@ object TasteStore {
     fun init(context: Context) {
         val f = File(context.filesDir, "taste.json")
         file = f
-        profile = runCatching {
-            if (f.exists()) json.decodeFromString<TasteProfile>(f.readText()) else TasteProfile()
-        }.getOrDefault(TasteProfile())
-        _profileFlow.value = profile
-        InnerTubeFeedClient.markSeen(profile.seenFeedIds)
-        InnerTubeFeedClient.setLastHeroId(profile.lastHeroId)
+        _isInitialized.value = false
+        persistenceScope.launch {
+            try {
+                profile = try {
+                    if (f.exists()) json.decodeFromString<TasteProfile>(f.readText()) else TasteProfile()
+                } catch (error: Exception) {
+                    Log.w("TasteStore", "Could not read local taste profile", error)
+                    TasteProfile()
+                }
+                _profileFlow.value = profile
+                InnerTubeFeedClient.markSeen(profile.seenFeedIds)
+                InnerTubeFeedClient.setLastHeroId(profile.lastHeroId)
+            } catch (error: Exception) {
+                Log.e("TasteStore", "Could not initialize local taste profile", error)
+            } finally {
+                _isInitialized.value = true
+            }
+        }
+    }
+
+    suspend fun awaitInitialized() {
+        _isInitialized.first { it }
     }
 
     private fun save() {
         _profileFlow.value = profile
-        val f = file ?: return
-        runCatching { f.writeText(json.encodeToString(profile)) }
+        if (!_isInitialized.value) return
+        val target = file ?: return
+        val snapshot = profile
+        val revision = persistenceRevision.incrementAndGet()
+        pendingPersistence = persistenceScope.launch {
+            persistenceMutex.withLock {
+                if (revision != persistenceRevision.get()) return@withLock
+                runCatching {
+                    val temp = File(target.parentFile, "${target.name}.tmp")
+                    temp.writeText(json.encodeToString(snapshot))
+                    if (!temp.renameTo(target)) {
+                        target.writeText(temp.readText())
+                        temp.delete()
+                    }
+                }.onFailure { Log.e("TasteStore", "Could not persist local taste profile", it) }
+            }
+        }
+    }
+
+    suspend fun flushPersistence() {
+        awaitInitialized()
+        while (true) {
+            val revision = persistenceRevision.get()
+            pendingPersistence?.join()
+            if (revision == persistenceRevision.get()) return
+        }
     }
 
     fun recordPlay(item: VideoItem) {
@@ -101,6 +158,50 @@ object TasteStore {
             topicWeight = 1.5f,
             artistWeight = 2,
             recordDayPart = true,
+        )
+        save()
+    }
+
+    fun removeFromHistory(videoId: String) {
+        if (profile.history.none { it.id == videoId }) return
+        profile = profile.copy(history = profile.history.filterNot { it.id == videoId })
+        if (profile.continueWatching?.id == videoId) {
+            profile = profile.copy(
+                continueWatching = null,
+                watchPositions = profile.watchPositions - videoId,
+            )
+        }
+        save()
+    }
+
+    fun recordContinueWatching(item: VideoItem, posMs: Long, durationMs: Long) {
+        if (item.isLive || posMs < 5_000L || durationMs <= 0L ||
+            posMs.toFloat() / durationMs.toFloat() >= 0.94f
+        ) {
+            clearContinueWatching(item.id)
+            return
+        }
+        val updatedPositions = profile.watchPositions.toMutableMap()
+        val previous = updatedPositions[item.id] ?: 0L
+        if (kotlin.math.abs(previous - posMs) >= 3_000L) {
+            updatedPositions[item.id] = posMs
+        }
+        val updated = profile.copy(
+            watchPositions = updatedPositions,
+            continueWatching = item,
+        )
+        if (updated != profile) {
+            profile = updated
+            save()
+        }
+    }
+
+    fun clearContinueWatching(videoId: String? = null) {
+        val current = profile.continueWatching ?: return
+        if (videoId != null && current.id != videoId) return
+        profile = profile.copy(
+            continueWatching = null,
+            watchPositions = profile.watchPositions - current.id,
         )
         save()
     }
@@ -342,6 +443,18 @@ object TasteStore {
             playlists = profile.playlists.filterNot { it.id == playlistId },
         )
         save()
+    }
+
+    fun removeVideoFromPlaylist(playlistId: String, videoId: String) {
+        val updated = profile.playlists.map { playlist ->
+            if (playlist.id == playlistId) {
+                playlist.copy(videos = playlist.videos.filterNot { it.id == videoId })
+            } else playlist
+        }
+        if (updated != profile.playlists) {
+            profile = profile.copy(playlists = updated)
+            save()
+        }
     }
 
     /** Returns true if the video is now inside the playlist, false if removed. */

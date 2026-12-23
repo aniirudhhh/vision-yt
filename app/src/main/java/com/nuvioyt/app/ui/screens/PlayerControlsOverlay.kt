@@ -189,6 +189,8 @@ internal fun NuvioPlayerControlsShell(
     onSkipPrevious: () -> Unit = onSeekBack,
     onSkipNext: () -> Unit,
     onSettingsClick: (() -> Unit)? = null,
+    onPartyClick: (() -> Unit)? = null,
+    partyActive: Boolean = false,
     onChaptersClick: (() -> Unit)? = null,
     onQualityClick: () -> Unit,
     onSpeedClick: () -> Unit,
@@ -260,6 +262,22 @@ internal fun NuvioPlayerControlsShell(
                 }
                 Spacer(Modifier.weight(1f))
                 if (isFullscreen) {
+                    if (onPartyClick != null) {
+                        IconButton(
+                            onClick = {
+                                onInteraction()
+                                onPartyClick()
+                            },
+                            modifier = Modifier.size(48.dp),
+                        ) {
+                            Icon(
+                                imageVector = VisionIcons.WatchParty,
+                                contentDescription = "Watch Party",
+                                tint = if (partyActive) NuvioPlayerAccent else Color.White,
+                                modifier = Modifier.size(22.dp),
+                            )
+                        }
+                    }
                     IconButton(
                         onClick = {
                             onInteraction()
@@ -705,16 +723,11 @@ internal fun NuvioPlayerTimeline(
 }
 
 /**
- * Exact NuvioMobile LockedPlayerOverlay: centered lock icon + "Tap to unlock" + disabled timeline.
+ * Locked controls affordance; the screen-edge progress bar remains a separate player layer.
  */
 @Composable
 internal fun NuvioLockedPlayerOverlay(
-    displayedPositionMs: Long,
-    durationMs: Long,
-    bufferedPositionMs: Long,
-    showRemainingTime: Boolean,
     showOverlay: Boolean,
-    horizontalPadding: Dp = 20.dp,
     onUnlock: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -725,17 +738,6 @@ internal fun NuvioLockedPlayerOverlay(
         modifier = modifier.fillMaxSize(),
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(180.dp)
-                    .align(Alignment.BottomCenter)
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f)),
-                        ),
-                    ),
-            )
             Column(
                 modifier = Modifier.align(Alignment.Center),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -762,27 +764,6 @@ internal fun NuvioLockedPlayerOverlay(
                     color = Color.White.copy(alpha = 0.92f),
                     fontSize = 13.5.sp,
                     fontWeight = FontWeight.SemiBold,
-                )
-            }
-            Column(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .padding(horizontal = horizontalPadding, vertical = 14.dp),
-            ) {
-                NuvioPlayerTimeline(
-                    displayedPositionMs = displayedPositionMs,
-                    durationMs = durationMs,
-                    bufferedPositionMs = bufferedPositionMs,
-                    onScrubChange = {},
-                    onScrubFinished = {},
-                    enabled = false,
-                )
-                Text(
-                    text = formatPlayerRuntime(displayedPositionMs, durationMs, showRemainingTime),
-                    color = Color.White.copy(alpha = 0.9f),
-                    fontSize = 12.5.sp,
-                    modifier = Modifier.align(Alignment.End),
                 )
             }
         }

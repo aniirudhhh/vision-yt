@@ -63,6 +63,7 @@ import com.nuvioyt.app.data.TasteStore
 import com.nuvioyt.app.data.VideoItem
 import com.nuvioyt.app.ui.components.VideoFeedCard
 import com.nuvioyt.app.ui.components.VideoListRow
+import com.nuvioyt.app.ui.components.VideoOptionsOrigin
 import com.nuvioyt.app.ui.components.VisionIcons
 import com.nuvioyt.app.ui.nuvio.components.NuvioChip
 import com.nuvioyt.app.ui.nuvio.components.NuvioFloatingBottomSheet
@@ -79,7 +80,7 @@ fun LibraryScreen(
     onPlayPlaylist: (List<VideoItem>, Int) -> Unit = { items, idx -> items.getOrNull(idx)?.let(onPlayVideo) },
     onOpenPlaylist: ((String) -> Unit)? = null,
     onOpenChannel: (ChannelNavRequest) -> Unit = {},
-    onMoreClick: (VideoItem) -> Unit = {},
+    onMoreClick: (VideoItem, VideoOptionsOrigin, String?) -> Unit = { _, _, _ -> },
 ) {
     val palette = MaterialTheme.nuvioPalette
     val settings by AppSettingsStore.state.collectAsState()
@@ -89,7 +90,7 @@ fun LibraryScreen(
     val activeDownloadsMap by DownloadStore.active.collectAsState()
     val activeDownloads = remember(activeDownloadsMap) { activeDownloadsMap.values.toList() }
 
-    var tab by remember { mutableIntStateOf(if (openDownloadsToken > 0) 4 else 0) } // 0=History, 1=Saved, 2=Liked, 3=Playlists, 4=Downloads
+    var tab by remember { mutableIntStateOf(if (openDownloadsToken > 0) 1 else 0) } // 0=History, 1=Downloads, 2=Saved, 3=Liked, 4=Playlists
     var openedPlaylistId by remember { mutableStateOf<String?>(null) }
     var showCreatePlaylist by remember { mutableStateOf(false) }
     var newPlaylistName by remember { mutableStateOf("") }
@@ -97,7 +98,7 @@ fun LibraryScreen(
     LaunchedEffect(openDownloadsToken) {
         if (openDownloadsToken > 0) {
             openedPlaylistId = null
-            tab = 4
+            tab = 1
         }
     }
 
@@ -107,8 +108,8 @@ fun LibraryScreen(
     }
     val items = when (tab) {
         0 -> profile.history
-        1 -> profile.saved
-        2 -> likedVideos
+        2 -> profile.saved
+        3 -> likedVideos
         else -> emptyList()
     }
     val openedPlaylist = remember(openedPlaylistId, profile.playlists) {
@@ -133,7 +134,7 @@ fun LibraryScreen(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text(
-                    text = if (tab == 3 && openedPlaylist != null) openedPlaylist.name else "Library",
+                    text = if (tab == 4 && openedPlaylist != null) openedPlaylist.name else "Library",
                     style = MaterialTheme.typography.displayLarge,
                     color = palette.textPrimary,
                     maxLines = 1,
@@ -175,7 +176,7 @@ fun LibraryScreen(
                         )
                     }
                 }
-                tab == 3 && openedPlaylist != null -> {
+                tab == 4 && openedPlaylist != null -> {
                     TextButton(onClick = { openedPlaylistId = null }) {
                         Text(
                             text = "All",
@@ -184,7 +185,7 @@ fun LibraryScreen(
                         )
                     }
                 }
-                tab == 3 -> {
+                tab == 4 -> {
                     TextButton(onClick = { showCreatePlaylist = true }) {
                         Text(
                             text = "New",
@@ -193,7 +194,7 @@ fun LibraryScreen(
                         )
                     }
                 }
-                tab == 4 && completedDownloads.isNotEmpty() -> {
+                tab == 1 && completedDownloads.isNotEmpty() -> {
                     Text(
                         text = DownloadStore.formatBytes(completedDownloads.sumOf { it.totalBytes }),
                         style = MaterialTheme.typography.labelLarge,
@@ -211,16 +212,16 @@ fun LibraryScreen(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             NuvioChip("History ${profile.history.size}", tab == 0, { tab = 0; openedPlaylistId = null }, compact = true)
-            NuvioChip("Saved ${profile.saved.size}", tab == 1, { tab = 1; openedPlaylistId = null }, compact = true)
-            NuvioChip("Liked ${likedVideos.size}", tab == 2, { tab = 2; openedPlaylistId = null }, compact = true)
-            NuvioChip("Playlists ${profile.playlists.size}", tab == 3, { tab = 3 }, compact = true)
             val dlCount = completedDownloads.size + activeDownloads.size
-            NuvioChip("Downloads $dlCount", tab == 4, { tab = 4; openedPlaylistId = null }, compact = true)
+            NuvioChip("Downloads $dlCount", tab == 1, { tab = 1; openedPlaylistId = null }, compact = true)
+            NuvioChip("Saved ${profile.saved.size}", tab == 2, { tab = 2; openedPlaylistId = null }, compact = true)
+            NuvioChip("Liked ${likedVideos.size}", tab == 3, { tab = 3; openedPlaylistId = null }, compact = true)
+            NuvioChip("Playlists ${profile.playlists.size}", tab == 4, { tab = 4 }, compact = true)
         }
 
         Box(modifier = Modifier.fillMaxSize()) {
             when {
-                tab == 3 && openedPlaylist != null -> {
+                tab == 4 && openedPlaylist != null -> {
                     if (openedPlaylist.videos.isEmpty()) {
                         Text(
                             text = "This playlist is empty",
@@ -281,14 +282,16 @@ fun LibraryScreen(
                                         onPlayPlaylist(openedPlaylist.videos, idx)
                                     },
                                     onChannelClick = openCh,
-                                    onMoreClick = { onMoreClick(item) },
+                                    onMoreClick = {
+                                        onMoreClick(item, VideoOptionsOrigin.PLAYLIST, openedPlaylist.id)
+                                    },
                                 )
                             }
                         }
                     }
                 }
 
-                tab == 3 -> {
+                tab == 4 -> {
                     if (profile.playlists.isEmpty()) {
                         Column(
                             modifier = Modifier.align(Alignment.Center),
@@ -331,7 +334,7 @@ fun LibraryScreen(
                     }
                 }
 
-                tab == 4 -> {
+                tab == 1 -> {
                     if (activeDownloads.isEmpty() && completedDownloads.isEmpty()) {
                         Text(
                             text = "No offline downloads yet",
@@ -367,7 +370,7 @@ fun LibraryScreen(
                     Text(
                         text = when (tab) {
                             0 -> "No watch history yet"
-                            1 -> "No saved videos yet"
+                            2 -> "No saved videos yet"
                             else -> "No liked videos yet"
                         },
                         style = MaterialTheme.typography.bodyMedium,
@@ -377,6 +380,12 @@ fun LibraryScreen(
                 }
 
                 else -> {
+                    val optionsOrigin = when (tab) {
+                        0 -> VideoOptionsOrigin.HISTORY
+                        2 -> VideoOptionsOrigin.SAVED
+                        3 -> VideoOptionsOrigin.LIKED
+                        else -> VideoOptionsOrigin.FEED
+                    }
                     LazyColumn(
                         contentPadding = PaddingValues(top = 8.dp, bottom = 112.dp),
                         modifier = Modifier.fillMaxSize(),
@@ -396,14 +405,14 @@ fun LibraryScreen(
                                     item = item,
                                     onClick = { onPlayVideo(item) },
                                     onChannelClick = openCh,
-                                    onMoreClick = { onMoreClick(item) },
+                                    onMoreClick = { onMoreClick(item, optionsOrigin, null) },
                                 )
                             } else {
                                 VideoFeedCard(
                                     item = item,
                                     onClick = { onPlayVideo(item) },
                                     onChannelClick = openCh,
-                                    onMoreClick = { onMoreClick(item) },
+                                    onMoreClick = { onMoreClick(item, optionsOrigin, null) },
                                 )
                             }
                         }

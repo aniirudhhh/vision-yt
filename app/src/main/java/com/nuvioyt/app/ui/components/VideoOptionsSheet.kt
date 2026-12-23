@@ -35,6 +35,14 @@ import com.nuvioyt.app.ui.nuvio.components.NuvioSheetDivider
 import com.nuvioyt.app.ui.nuvio.theme.NuvioRadius
 import com.nuvioyt.app.ui.nuvio.theme.nuvioPalette
 
+enum class VideoOptionsOrigin {
+    FEED,
+    HISTORY,
+    SAVED,
+    LIKED,
+    PLAYLIST,
+}
+
 /**
  * YouTube-style video options popup sheet styled as a Nuvio floating bottom sheet,
  * with direct feedback wiring into `LocalTasteEngine`.
@@ -52,6 +60,8 @@ fun VideoOptionsSheet(
     onInterested: () -> Unit,
     onNotInterested: () -> Unit,
     onDontRecommendChannel: () -> Unit,
+    origin: VideoOptionsOrigin = VideoOptionsOrigin.FEED,
+    playlistId: String? = null,
 ) {
     val palette = MaterialTheme.nuvioPalette
     val profile by TasteStore.profileFlow.collectAsState()
@@ -148,30 +158,62 @@ fun VideoOptionsSheet(
                     onClick = { onShare(); onDismiss() },
                 )
 
-                Spacer(Modifier.height(4.dp))
-                NuvioSheetDivider()
-                Spacer(Modifier.height(4.dp))
-
-                NuvioSheetActionRow(
-                    title = "Interested",
-                    subtitle = "Show more videos like this",
-                    icon = VisionIcons.ThumbUp,
-                    onClick = { onInterested(); onDismiss() },
-                )
-                NuvioSheetActionRow(
-                    title = "Not interested",
-                    subtitle = "Hide this video and tune feed",
-                    icon = VisionIcons.NotInterested,
-                    onClick = { onNotInterested(); onDismiss() },
-                )
-                if (item.author.isNotBlank()) {
-                    NuvioSheetActionRow(
-                        title = "Don't recommend channel",
-                        subtitle = item.author,
-                        icon = VisionIcons.BlockChannel,
-                        iconTint = palette.danger,
-                        onClick = { onDontRecommendChannel(); onDismiss() },
+                when (origin) {
+                    VideoOptionsOrigin.HISTORY -> NuvioSheetActionRow(
+                        title = "Remove from history",
+                        icon = VisionIcons.Delete,
+                        onClick = {
+                            TasteStore.removeFromHistory(item.id)
+                            onDismiss()
+                        },
                     )
+                    VideoOptionsOrigin.LIKED -> NuvioSheetActionRow(
+                        title = "Remove from Liked videos",
+                        icon = VisionIcons.ThumbUp,
+                        onClick = {
+                            if (TasteStore.isLiked(item.id)) TasteStore.toggleLike(item)
+                            onDismiss()
+                        },
+                    )
+                    VideoOptionsOrigin.PLAYLIST -> if (playlistId != null) {
+                        NuvioSheetActionRow(
+                            title = "Remove from playlist",
+                            icon = VisionIcons.Delete,
+                            onClick = {
+                                TasteStore.removeVideoFromPlaylist(playlistId, item.id)
+                                onDismiss()
+                            },
+                        )
+                    }
+                    else -> Unit
+                }
+
+                if (origin == VideoOptionsOrigin.FEED) {
+                    Spacer(Modifier.height(4.dp))
+                    NuvioSheetDivider()
+                    Spacer(Modifier.height(4.dp))
+
+                    NuvioSheetActionRow(
+                        title = "Interested",
+                        subtitle = "Show more videos like this",
+                        icon = VisionIcons.ThumbUp,
+                        onClick = { onInterested(); onDismiss() },
+                    )
+                    NuvioSheetActionRow(
+                        title = "Not interested",
+                        subtitle = "Hide this video and tune feed",
+                        icon = VisionIcons.NotInterested,
+                        onClick = { onNotInterested(); onDismiss() },
+                    )
+                    if (item.author.isNotBlank()) {
+                        NuvioSheetActionRow(
+                            title = "Don't recommend channel",
+                            subtitle = item.author,
+                            icon = VisionIcons.BlockChannel,
+                            iconTint = palette.danger,
+                            onClick = { onDontRecommendChannel(); onDismiss() },
+                        )
+                    }
                 }
             }
         }

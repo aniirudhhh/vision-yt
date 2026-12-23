@@ -41,6 +41,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -103,172 +104,172 @@ fun PlaylistScreen(
         return
     }
 
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .background(palette.background)
-            .statusBarsPadding()
             .navigationBarsPadding(),
     ) {
-        // Top bar
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Surface(
-                onClick = onClose,
-                shape = RoundedCornerShape(NuvioRadius.lg),
-                color = palette.surface,
-                border = BorderStroke(0.5.dp, palette.borderSubtle),
-                modifier = Modifier.size(36.dp),
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = VisionIcons.ArrowBack,
-                        contentDescription = "Back",
-                        tint = palette.textPrimary,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-            }
-            Text(
-                text = playlist.name,
-                style = MaterialTheme.typography.headlineMedium,
-                color = palette.textPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f),
-            )
-            Surface(
-                onClick = {
-                    renameDraft = playlist.name
-                    showRenameSheet = true
-                },
-                shape = RoundedCornerShape(NuvioRadius.lg),
-                color = palette.surface,
-                border = BorderStroke(0.5.dp, palette.borderSubtle),
-                modifier = Modifier.size(36.dp),
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = VisionIcons.Edit,
-                        contentDescription = "Rename playlist",
-                        tint = palette.textPrimary,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-            }
-            Surface(
-                onClick = { showDeleteConfirm = true },
-                shape = RoundedCornerShape(NuvioRadius.lg),
-                color = palette.surface,
-                border = BorderStroke(0.5.dp, palette.borderSubtle),
-                modifier = Modifier.size(36.dp),
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = VisionIcons.Delete,
-                        contentDescription = "Delete playlist",
-                        tint = palette.danger,
-                        modifier = Modifier.size(18.dp),
-                    )
-                }
-            }
-        }
-
         LazyColumn(
             contentPadding = PaddingValues(bottom = 112.dp),
             modifier = Modifier.fillMaxSize(),
         ) {
             item(key = "pl_hero") {
-                Column(
+                val cover = playlist.videos.firstOrNull()?.thumbnail
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 6.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                        .height(400.dp),
                 ) {
-                    val cover = playlist.videos.firstOrNull()?.thumbnail
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    if (!cover.isNullOrBlank()) {
+                        AsyncImage(
+                            model = cover,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        Box(Modifier.fillMaxSize().background(palette.surfaceCard))
+                    }
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    0f to androidx.compose.ui.graphics.Color.Transparent,
+                                    0.3f to androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.18f),
+                                    1f to androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.94f),
+                                ),
+                            ),
+                    )
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 22.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(width = 128.dp, height = 74.dp)
-                                .clip(RoundedCornerShape(NuvioRadius.lg))
-                                .background(palette.surface),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            if (!cover.isNullOrBlank()) {
-                                AsyncImage(
-                                    model = cover,
-                                    contentDescription = null,
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier.fillMaxSize(),
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = VisionIcons.Playlist,
-                                    contentDescription = null,
-                                    tint = palette.textMuted,
-                                    modifier = Modifier.size(28.dp),
-                                )
+                        Text(
+                            text = "YOUR PLAYLIST",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.75f),
+                        )
+                        Text(
+                            text = playlist.name,
+                            style = MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.Bold),
+                            color = androidx.compose.ui.graphics.Color.White,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = "${playlist.videos.size} video${if (playlist.videos.size == 1) "" else "s"} · Local playlist",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.78f),
+                        )
+                        if (playlist.videos.isNotEmpty()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Button(
+                                    onClick = { onPlayPlaylist(playlist.videos, 0) },
+                                    modifier = Modifier.weight(1f).height(46.dp),
+                                    shape = RoundedCornerShape(NuvioRadius.xl),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = palette.accent,
+                                        contentColor = palette.onAccent,
+                                    ),
+                                ) {
+                                    Icon(VisionIcons.Play, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Play all", style = MaterialTheme.typography.labelLarge)
+                                }
+                                Button(
+                                    onClick = { onPlayPlaylist(playlist.videos.shuffled(), 0) },
+                                    modifier = Modifier.weight(1f).height(46.dp),
+                                    shape = RoundedCornerShape(NuvioRadius.xl),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.46f),
+                                        contentColor = androidx.compose.ui.graphics.Color.White,
+                                    ),
+                                ) {
+                                    Icon(VisionIcons.Shuffle, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Shuffle", style = MaterialTheme.typography.labelLarge)
+                                }
                             }
-                        }
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            Text(
-                                text = playlist.name,
-                                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                                color = palette.textPrimary,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = "${playlist.videos.size} video${if (playlist.videos.size == 1) "" else "s"} · Local playlist",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = palette.textMuted,
-                            )
                         }
                     }
 
-                    if (playlist.videos.isNotEmpty()) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .fillMaxWidth()
+                            .statusBarsPadding()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Surface(
+                            onClick = onClose,
+                            shape = RoundedCornerShape(NuvioRadius.lg),
+                            color = androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.38f),
+                            border = BorderStroke(0.5.dp, androidx.compose.ui.graphics.Color.White.copy(alpha = 0.22f)),
+                            modifier = Modifier.size(36.dp),
                         ) {
-                            Button(
-                                onClick = { onPlayPlaylist(playlist.videos, 0) },
-                                modifier = Modifier.weight(1f).height(44.dp),
-                                shape = RoundedCornerShape(NuvioRadius.xl),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = palette.accent,
-                                    contentColor = palette.onAccent,
-                                ),
-                            ) {
-                                Icon(VisionIcons.Play, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Play all", style = MaterialTheme.typography.labelLarge)
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = VisionIcons.ArrowBack,
+                                    contentDescription = "Back",
+                                    tint = androidx.compose.ui.graphics.Color.White,
+                                    modifier = Modifier.size(20.dp),
+                                )
                             }
-                            Button(
-                                onClick = { onPlayPlaylist(playlist.videos.shuffled(), 0) },
-                                modifier = Modifier.weight(1f).height(44.dp),
-                                shape = RoundedCornerShape(NuvioRadius.xl),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = palette.surface,
-                                    contentColor = palette.textPrimary,
-                                ),
-                                border = BorderStroke(0.5.dp, palette.borderStrong),
-                            ) {
-                                Icon(VisionIcons.Shuffle, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(6.dp))
-                                Text("Shuffle", style = MaterialTheme.typography.labelLarge)
+                        }
+                        Text(
+                            text = playlist.name,
+                            style = MaterialTheme.typography.titleLarge,
+                            color = androidx.compose.ui.graphics.Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Surface(
+                            onClick = {
+                                renameDraft = playlist.name
+                                showRenameSheet = true
+                            },
+                            shape = RoundedCornerShape(NuvioRadius.lg),
+                            color = androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.38f),
+                            border = BorderStroke(0.5.dp, androidx.compose.ui.graphics.Color.White.copy(alpha = 0.22f)),
+                            modifier = Modifier.size(36.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = VisionIcons.Edit,
+                                    contentDescription = "Rename playlist",
+                                    tint = androidx.compose.ui.graphics.Color.White,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
+                        Surface(
+                            onClick = { showDeleteConfirm = true },
+                            shape = RoundedCornerShape(NuvioRadius.lg),
+                            color = androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.38f),
+                            border = BorderStroke(0.5.dp, androidx.compose.ui.graphics.Color.White.copy(alpha = 0.22f)),
+                            modifier = Modifier.size(36.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = VisionIcons.Delete,
+                                    contentDescription = "Delete playlist",
+                                    tint = androidx.compose.ui.graphics.Color.White,
+                                    modifier = Modifier.size(18.dp),
+                                )
                             }
                         }
                     }
-                    Spacer(Modifier.height(4.dp))
                 }
             }
 

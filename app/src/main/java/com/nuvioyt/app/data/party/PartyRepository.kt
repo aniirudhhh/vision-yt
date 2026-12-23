@@ -133,6 +133,7 @@ object PartyRepository {
                 memberId = memberId,
                 members = snapshot.members,
             ),
+            loadingChatHistory = true,
         )
         installPlayerListener(host)
 
@@ -142,9 +143,11 @@ object PartyRepository {
             scope = scope,
             onPlayback = ::receiveSnapshot,
             onRoster = ::receiveRoster,
+            onChat = ::receiveChatMessage,
             onEnded = ::receiveEnded,
             onConnectionChanged = ::setConnection,
         )
+        scope.launch { loadChatHistory(room.id) }
         synchronizationJob = scope.launch {
             while (isActive) {
                 val active = _state.value.session ?: break
@@ -281,6 +284,92 @@ object PartyRepository {
         }
     }
 
+    private fun receiveChatMessage(payload: JsonObject) {
+        val message = try {
+            PartyApi.decodeChatMessage(payload)
+        } catch (error: Exception) {
+            _state.update { it.copy(chatError = "Received an invalid chat message.") }
+            return
+        }
+        addChatMessage(message)
+    }
+
+    suspend fun sendChatMessage(rawBody: String) {
+        val current = _state.value.session ?: return
+        val body = rawBody.trim()
+        if (body.isEmpty() || body.codePointCount(0, body.length) > MAX_CHAT_MESSAGE_LENGTH) {
+            _state.update { it.copy(chatError = "Messages must contain 1 to 500 characters.") }
+            return
+        }
+        if (!current.connected) {
+            _state.update { it.copy(chatError = "Reconnecting to the party. Try again when connected.") }
+            return
+        }
+        if (_state.value.sendingChatMessage) return
+
+        _state.update { it.copy(sendingChatMessage = true, chatError = null) }
+        try {
+            val message = PartyApi.sendChatMessage(current.room.id, body)
+            addChatMessage(message)
+            channel?.sendChat(PartyApi.encodeChatMessage(message))
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            _state.update {
+                it.copy(chatError = error.message ?: "Could not send your message.")
+            }
+        } finally {
+            _state.update { state ->
+                if (state.session?.room?.id == current.room.id) {
+                    state.copy(sendingChatMessage = false)
+                } else state
+            }
+        }
+    }
+
+    private suspend fun loadChatHistory(partyId: String) {
+        try {
+            val messages = PartyApi.chatHistory(partyId)
+            _state.update { current ->
+                if (current.session?.room?.id != partyId) current
+                else current.copy(
+                    chatMessages = mergeChatMessages(current.chatMessages, messages),
+                    loadingChatHistory = false,
+                    chatError = null,
+                )
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            _state.update { current ->
+                if (current.session?.room?.id != partyId) current
+                else current.copy(
+                    loadingChatHistory = false,
+                    chatError = error.message ?: "Could not load recent chat.",
+                )
+            }
+        }
+    }
+
+    private fun addChatMessage(message: PartyChatMessage) {
+        _state.update { current ->
+            if (current.session?.room?.id != message.partyId) current
+            else current.copy(
+                chatMessages = mergeChatMessages(current.chatMessages, listOf(message)),
+                chatError = null,
+            )
+        }
+    }
+
+    private fun mergeChatMessages(
+        existing: List<PartyChatMessage>,
+        incoming: List<PartyChatMessage>,
+    ): List<PartyChatMessage> =
+        (existing + incoming)
+            .distinctBy { it.id }
+            .sortedBy { it.createdAtMs }
+            .takeLast(MAX_CHAT_MESSAGES)
+
     private fun acceptSnapshot(snapshot: PartySnapshot) {
         val incoming = snapshot.party ?: return
         val current = _state.value.session ?: return
@@ -313,6 +402,11 @@ object PartyRepository {
     private fun setConnection(connected: Boolean) {
         _state.update { current ->
             current.copy(session = current.session?.copy(connected = connected))
+        }
+        if (connected) {
+            _state.value.session?.room?.id?.let { roomId ->
+                scope.launch { loadChatHistory(roomId) }
+            }
         }
     }
 
@@ -475,5 +569,7 @@ object PartyRepository {
     private const val SEEK_COOLDOWN_MS = 4_000L
     private const val CLOCK_OFFSET_SMOOTHING = 0.15
     private const val RATE_EPSILON = 0.01f
+    private const val MAX_CHAT_MESSAGE_LENGTH = 500
+    private const val MAX_CHAT_MESSAGES = 100
     private val TERMINAL_PARTY_ERRORS = setOf("party_not_found", "party_ended", "not_member")
 }
