@@ -112,41 +112,11 @@ class PlayerHost(
     val exoPlayer: ExoPlayer = PlayerBridge.getOrCreatePlayer(context)
 
     // Do NOT override User-Agent here; mediaHttpClient's interceptor matches UA to `?c=` client.
-    // Wrapped with Flow-style RefusedStreamRetryDataSource so mid-stream HTTP 403s silently swap
-    // byte-identical URLs inside DataSource.open() — ExoPlayer never sees the 403 or stalls!
+    // Unresolved refusals escalate immediately to recoverWithNextClient instead of extracting
+    // streams synchronously on Media3's loading thread.
     private val rawHttpDataSourceFactory = OkHttpDataSource.Factory(YouTubeEngine.mediaHttpClient)
-    private val streamSwapTable = StreamSwapTable(maxSwapsPerVideo = 4)
-    private val streamSwapper = RefusedStreamSwapper(
-        table = streamSwapTable,
-        resolveFresh = { videoId, kind, refusedClient ->
-            val warm = prewarmedBundle?.takeIf {
-                it.videoId == videoId && (System.currentTimeMillis() - it.extractedAtMs) < 90_000L
-            }
-            if (warm != null) {
-                prewarmedBundle = null
-                return@RefusedStreamSwapper warm
-            }
-            when (kind) {
-                StreamDenialKind.ATTESTATION_GATED -> {
-                    val excluded = buildSet {
-                        addAll(ClientGateTracker.gatedClients())
-                        refusedClient?.takeIf { it.isNotBlank() }?.let { add(it.uppercase()) }
-                    }
-                    val rotated = runCatchingCancellable {
-                        YouTubeEngine.loadStreamData(videoId, forceRefresh = true, excludeClients = excluded)
-                    }.getOrNull()
-                    if (rotated != null && rotated.qualities.isNotEmpty()) rotated
-                    else runCatchingCancellable {
-                        YouTubeEngine.loadStreamData(videoId, forceRefresh = true, excludeClients = emptySet())
-                    }.getOrNull()
-                }
-                else -> runCatchingCancellable {
-                    YouTubeEngine.loadStreamData(videoId, forceRefresh = true, excludeClients = emptySet())
-                }.getOrNull()
-            }
-        },
-    )
-    private val dataSourceFactory = RefusedStreamRetryDataSource.Factory(rawHttpDataSourceFactory, streamSwapper)
+    private val streamHandler = RefusedStreamHandler()
+    private val dataSourceFactory = RefusedStreamRetryDataSource.Factory(rawHttpDataSourceFactory, streamHandler)
     private val loadErrorPolicy = VisionLoadErrorPolicy()
 
     var queue by mutableStateOf<List<VideoItem>>(emptyList())
@@ -1008,7 +978,6 @@ class PlayerHost(
         val item = currentItem ?: return
         selectedQuality = opt
         fallbackStage = stage
-        bundle?.let { streamSwapper.register(item.id, it) }
         val vDash = opt.videoDash
         val aDash = opt.audioDash
         val durSec = (bundle?.durationSec ?: item.durationSec).coerceAtLeast(1L)

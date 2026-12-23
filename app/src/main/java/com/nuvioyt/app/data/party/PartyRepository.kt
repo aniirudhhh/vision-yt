@@ -38,8 +38,12 @@ object PartyRepository {
     private var heartbeatJob: Job? = null
     private var synchronizationJob: Job? = null
     private var publishJob: Job? = null
+    private var authoritativeRefreshJob: Job? = null
+    private var chatRefreshJob: Job? = null
     private var serverClockOffsetMs = 0L
     private var serverClockInitialized = false
+    private var lastAuthoritativeRefreshAtMs = Long.MIN_VALUE
+    private var lastChatRefreshAtMs = Long.MIN_VALUE
     private var lastGuestSeekAtElapsedMs = Long.MIN_VALUE
     private var lastGuestSeekSeq = -1L
 
@@ -141,10 +145,10 @@ object PartyRepository {
         channel = nextChannel
         nextChannel.open(
             scope = scope,
-            onPlayback = ::receiveSnapshot,
-            onRoster = ::receiveRoster,
-            onChat = ::receiveChatMessage,
-            onEnded = ::receiveEnded,
+            onPlayback = { scheduleAuthoritativeRefresh() },
+            onRoster = { scheduleAuthoritativeRefresh() },
+            onChat = { scheduleChatHistoryRefresh() },
+            onEnded = { scheduleAuthoritativeRefresh() },
             onConnectionChanged = ::setConnection,
         )
         scope.launch { loadChatHistory(room.id) }
@@ -260,38 +264,60 @@ object PartyRepository {
         }
     }
 
-    private fun receiveSnapshot(payload: JsonObject) {
-        val snapshot = try {
-            PartyApi.json.decodeFromJsonElement(PartySnapshot.serializer(), payload)
-        } catch (error: Exception) {
-            _state.update { it.copy(error = "Received an invalid party update.") }
-            return
+    private fun scheduleAuthoritativeRefresh() {
+        val session = _state.value.session ?: return
+        if (authoritativeRefreshJob?.isActive == true) return
+
+        val now = SystemClock.elapsedRealtime()
+        val elapsed = if (lastAuthoritativeRefreshAtMs == Long.MIN_VALUE) {
+            REALTIME_REFRESH_INTERVAL_MS
+        } else {
+            now - lastAuthoritativeRefreshAtMs
         }
-        acceptSnapshot(snapshot)
+        val waitMs = (REALTIME_REFRESH_INTERVAL_MS - elapsed).coerceAtLeast(0L)
+        authoritativeRefreshJob = scope.launch {
+            delay(waitMs)
+            if (_state.value.session?.room?.id != session.room.id) return@launch
+            lastAuthoritativeRefreshAtMs = SystemClock.elapsedRealtime()
+            try {
+                acceptSnapshot(PartyApi.authoritativeSnapshot(session.room.id))
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                if (_state.value.session?.room?.id != session.room.id) return@launch
+                if (error is PartyException && error.code in TERMINAL_PARTY_ERRORS) {
+                    val message = if (error.code == "party_ended" || error.code == "party_not_found") {
+                        "The host left or ended the party. Your video will continue without sync."
+                    } else {
+                        error.message
+                    }
+                    authoritativeRefreshJob = null
+                    stopSession()
+                    _state.value = PartyUiState(error = message)
+                } else {
+                    _state.update { it.copy(error = error.message ?: "Party sync could not be refreshed.") }
+                }
+            }
+        }
     }
 
-    private fun receiveRoster(payload: JsonObject) {
-        val snapshot = try {
-            PartyApi.json.decodeFromJsonElement(PartySnapshot.serializer(), payload)
-        } catch (error: Exception) {
-            _state.update { it.copy(error = "Received an invalid member update.") }
-            return
-        }
-        val current = _state.value.session ?: return
-        if (snapshot.party?.id != current.room.id) return
-        _state.update { state ->
-            state.copy(session = state.session?.copy(members = snapshot.members))
-        }
-    }
+    private fun scheduleChatHistoryRefresh() {
+        val partyId = _state.value.session?.room?.id ?: return
+        if (chatRefreshJob?.isActive == true) return
 
-    private fun receiveChatMessage(payload: JsonObject) {
-        val message = try {
-            PartyApi.decodeChatMessage(payload)
-        } catch (error: Exception) {
-            _state.update { it.copy(chatError = "Received an invalid chat message.") }
-            return
+        val now = SystemClock.elapsedRealtime()
+        val elapsed = if (lastChatRefreshAtMs == Long.MIN_VALUE) {
+            CHAT_REFRESH_INTERVAL_MS
+        } else {
+            now - lastChatRefreshAtMs
         }
-        addChatMessage(message)
+        val waitMs = (CHAT_REFRESH_INTERVAL_MS - elapsed).coerceAtLeast(0L)
+        chatRefreshJob = scope.launch {
+            delay(waitMs)
+            if (_state.value.session?.room?.id != partyId) return@launch
+            lastChatRefreshAtMs = SystemClock.elapsedRealtime()
+            loadChatHistory(partyId)
+        }
     }
 
     suspend fun sendChatMessage(rawBody: String) {
@@ -410,15 +436,6 @@ object PartyRepository {
         }
     }
 
-    private fun receiveEnded() {
-        scope.launch {
-            stopSession()
-            _state.value = PartyUiState(
-                error = "The host ended the party. Your video will continue without sync.",
-            )
-        }
-    }
-
     private suspend fun synchronizeGuest(host: PlayerHost, room: PartyRoom) {
         if (room.videoId.length != YOUTUBE_ID_LENGTH) return
         if (host.currentItem?.id != room.videoId) {
@@ -490,9 +507,13 @@ object PartyRepository {
         heartbeatJob?.cancel()
         synchronizationJob?.cancel()
         publishJob?.cancel()
+        authoritativeRefreshJob?.cancel()
+        chatRefreshJob?.cancel()
         heartbeatJob = null
         synchronizationJob = null
         publishJob = null
+        authoritativeRefreshJob = null
+        chatRefreshJob = null
         if (currentSession != null && !currentSession.isHost && currentHost != null) {
             setSpeedIfChanged(currentHost, currentSession.room.rate)
         }
@@ -500,6 +521,8 @@ object PartyRepository {
         activeHost = null
         serverClockOffsetMs = 0L
         serverClockInitialized = false
+        lastAuthoritativeRefreshAtMs = Long.MIN_VALUE
+        lastChatRefreshAtMs = Long.MIN_VALUE
         lastGuestSeekAtElapsedMs = Long.MIN_VALUE
         lastGuestSeekSeq = -1L
         val previousChannel = channel
@@ -565,6 +588,8 @@ object PartyRepository {
     private const val YOUTUBE_ID_LENGTH = 11
     private const val HEARTBEAT_INTERVAL_MS = 25_000L
     private const val SYNC_INTERVAL_MS = 500L
+    private const val REALTIME_REFRESH_INTERVAL_MS = 1_000L
+    private const val CHAT_REFRESH_INTERVAL_MS = 1_000L
     private const val PUBLISH_DEBOUNCE_MS = 180L
     private const val SEEK_COOLDOWN_MS = 4_000L
     private const val CLOCK_OFFSET_SMOOTHING = 0.15

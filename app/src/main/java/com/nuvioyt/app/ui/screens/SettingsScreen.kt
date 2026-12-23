@@ -54,6 +54,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -83,6 +84,10 @@ private enum class SettingsRoute(val title: String) {
     Gestures("Controls & Gestures"),
     Data("Data & Taste"),
     About("About"),
+    Faq("Frequently Asked Questions"),
+    Terms("Terms & Conditions"),
+    Privacy("Privacy Policy"),
+    OpenSourceLicenses("Open Source Licenses"),
 }
 
 private val QualityChoices = listOf(
@@ -227,6 +232,10 @@ fun SettingsScreen(
                         },
                     )
                     SettingsRoute.About -> AboutSubPage()
+                    SettingsRoute.Faq -> FrequentlyAskedQuestionsScreen()
+                    SettingsRoute.Terms -> MarkdownDocumentScreen("legal/TERMS_AND_CONDITIONS.md")
+                    SettingsRoute.Privacy -> MarkdownDocumentScreen("legal/PRIVACY_POLICY.md")
+                    SettingsRoute.OpenSourceLicenses -> OpenSourceLicensesScreen()
                 }
             }
         }
@@ -240,6 +249,7 @@ private fun SettingsRootList(
     onOpen: (SettingsRoute) -> Unit,
 ) {
     val palette = MaterialTheme.nuvioPalette
+    val uriHandler = LocalUriHandler.current
     val availableUpdate by AppUpdater.availableRelease.collectAsState()
     LazyColumn(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 36.dp),
@@ -302,6 +312,51 @@ private fun SettingsRootList(
                     icon = if (availableUpdate != null) VisionIcons.Download else VisionIcons.Info,
                     onClick = { onOpen(SettingsRoute.About) },
                 )
+            }
+        }
+
+        item(key = "about_legal") {
+            Column {
+                SettingsSectionLabel("About & Legal")
+                Spacer(Modifier.height(8.dp))
+                SettingsCard {
+                    SettingsNavRow(
+                        title = "Frequently Asked Questions",
+                        description = "Answers about VISION and its features",
+                        icon = VisionIcons.Info,
+                        onClick = { onOpen(SettingsRoute.Faq) },
+                    )
+                    SettingsDivider()
+                    SettingsNavRow(
+                        title = "Terms & Conditions",
+                        description = "Usage terms and service limitations",
+                        icon = VisionIcons.Info,
+                        onClick = { onOpen(SettingsRoute.Terms) },
+                    )
+                    SettingsDivider()
+                    SettingsNavRow(
+                        title = "Privacy Policy",
+                        description = "Data, storage and third-party services",
+                        icon = VisionIcons.Info,
+                        onClick = { onOpen(SettingsRoute.Privacy) },
+                    )
+                    SettingsDivider()
+                    SettingsNavRow(
+                        title = "Open Source Licenses",
+                        description = "Project and third-party attributions",
+                        icon = VisionIcons.Storage,
+                        onClick = { onOpen(SettingsRoute.OpenSourceLicenses) },
+                    )
+                    SettingsDivider()
+                    SettingsNavRow(
+                        title = "GitHub Repository",
+                        description = "Source code and project updates",
+                        icon = VisionIcons.ExternalLink,
+                        onClick = {
+                            uriHandler.openUri("https://github.com/aniirudhhh/vision-yt")
+                        },
+                    )
+                }
             }
         }
 

@@ -1,3 +1,4 @@
+import org.gradle.api.tasks.Copy
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 import java.util.Properties
 
@@ -21,8 +22,19 @@ val supabasePublishableKey = localProperties.getProperty("supabase.publishableKe
 
 plugins {
     id("com.android.application")
+    id("com.mikepenz.aboutlibraries.plugin.android")
     id("org.jetbrains.kotlin.plugin.compose")
     id("org.jetbrains.kotlin.plugin.serialization")
+}
+
+val generatedLegalAssets = layout.buildDirectory.dir("generated/legalAssets")
+val copyLegalDocuments by tasks.registering(Copy::class) {
+    from(
+        rootProject.file("TERMS_AND_CONDITIONS.md"),
+        rootProject.file("PRIVACY_POLICY.md"),
+        rootProject.file("FAQ.md"),
+    )
+    into(generatedLegalAssets.map { it.dir("legal") })
 }
 
 android {
@@ -33,8 +45,8 @@ android {
         applicationId = "com.nuvioyt.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 30
-        versionName = "0.2.9"
+        versionCode = 31
+        versionName = "0.3.0"
         buildConfigField("String", "SUPABASE_URL", buildConfigString(supabaseUrl))
         buildConfigField("String", "SUPABASE_PUBLISHABLE_KEY", buildConfigString(supabasePublishableKey))
     }
@@ -100,9 +112,15 @@ android {
         buildConfig = true
     }
 
+    sourceSets.getByName("main").assets.directories.add(generatedLegalAssets.get().asFile.absolutePath)
+
     packaging {
         resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
     }
+}
+
+tasks.named("preBuild").configure {
+    dependsOn(copyLegalDocuments)
 }
 
 dependencies {
@@ -115,6 +133,7 @@ dependencies {
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.material3:material3")
     implementation("com.github.rikkahub:hugeicons-compose:1.5")
+    implementation("com.mikepenz:aboutlibraries-compose-m3:14.1.0")
 
     implementation("androidx.core:core-ktx:1.18.0")
     implementation("androidx.activity:activity-compose:1.13.0")

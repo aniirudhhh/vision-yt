@@ -42,8 +42,8 @@
 <table>
   <tr>
     <td width="33%" valign="top">
-      <strong>On-device, no backend</strong><br />
-      <sub>Streams are extracted directly on your phone via NewPipeExtractor with an optional local recommendation engine that needs no account.</sub>
+      <strong>On-device playback</strong><br />
+      <sub>Streams are extracted directly on your phone and recommendations are local. Optional sign-in, diagnostics, and Watch Party use third-party services.</sub>
     </td>
     <td width="33%" valign="top">
       <strong>Fluid 120 FPS player</strong><br />
@@ -142,10 +142,12 @@ In-app updates run automatically from v0.1.9 onward (Settings &rarr; About &rarr
 
 <h2 id="privacy">Privacy</h2>
 
-- No backend server; extraction and recommendations run locally on device.
+- Playback extraction and recommendations run locally on device; optional features use third-party services.
 - Optional WebView YouTube sign-in stores cookies encrypted with Android Keystore AES-256-GCM strictly for read-only feed curation.
 - Account cookies are never sent to `googlevideo.com` playback URLs, SponsorBlock, LRCLIB, or GitHub update checks.
 - SponsorBlock lookups send only a 4-character SHA-256 hash prefix.
+- Optional Watch Party uses the Supabase project configured for the build; Sentry is configured for error reporting and sampled performance tracing.
+- See [PRIVACY_POLICY.md](PRIVACY_POLICY.md), [TERMS_AND_CONDITIONS.md](TERMS_AND_CONDITIONS.md), and [FAQ.md](FAQ.md) for user-facing details.
 
 <br />
 

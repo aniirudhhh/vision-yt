@@ -5,7 +5,6 @@ import io.github.jan.supabase.postgrest.rpc
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
@@ -64,6 +63,11 @@ internal object PartyApi {
             put("p_display_name", displayName)
         })
 
+    suspend fun authoritativeSnapshot(partyId: String): PartySnapshot =
+        call("watch_party_sync", buildJsonObject {
+            put("p_party_id", partyId)
+        })
+
     suspend fun updatePlayback(
         partyId: String,
         videoId: String,
@@ -117,9 +121,6 @@ internal object PartyApi {
             "The chat service returned an empty message.",
         )
     }
-
-    fun decodeChatMessage(payload: kotlinx.serialization.json.JsonObject): PartyChatMessage =
-        json.decodeFromJsonElement(payload)
 
     fun encodeChatMessage(message: PartyChatMessage): kotlinx.serialization.json.JsonObject =
         json.encodeToJsonElement(PartyChatMessage.serializer(), message).jsonObject

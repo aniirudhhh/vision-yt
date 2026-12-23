@@ -106,52 +106,14 @@ jobs:
             Native Android YouTube client built with Jetpack Compose, Media3 ExoPlayer, Hugeicons, and on-device NewPipeExtractor.
 
             ### Downloads
-            - **`VISION-${{ github.ref_name }}.apk`** *(~5 MB, R8-optimized — recommended, fastest install)*
-            - **`VISION-${{ github.ref_name }}-unminified.apk`** *(~20 MB, uncompressed/no R8 — for comparison & testing)*
+            - **`VISION-${{ github.ref_name }}.apk`** *(R8-optimized)*
+            - **`VISION-${{ github.ref_name }}-unminified.apk`** *(unminified build for testing)*
 
-            Both APKs share the exact same `CN=VISION` release signature and update smoothly over `v0.1.3+`.
+            Configure the GitHub release signing secrets before publishing. Without a release keystore, the workflow falls back to Android debug signing and the APK will not update an existing release-signed installation.
 
             > **OnePlus / OxygenOS tip:** If scrolling feels capped at 60 Hz, check **Settings → Display & brightness → Screen refresh rate → App-specific refresh rate → VISION → 120 Hz**.
 
             ### Highlights
-            - Restored unfinished videos paused in the existing floating mini-player with a Continue Watching badge; slimmed the seekable Home preview bar
-            - Improved playback recovery with cancellation-safe stream loads and a bounded cache for extracted streams
-            - Fixed `LOGIN_REQUIRED` ("confirm that you're not a bot") playback failure when signed in by prioritizing authenticated InnerTube clients with `X-Goog-AuthUser` (`Fixes VISION-ANDROID-1`)
-            - Added automatic 5-minute inline autoplay backoff after a bot-check block + per-client fallback diagnostics in Sentry breadcrumbs
-            - Sticky YouTube-style filter pills on the player screen (pins beneath video seam on scroll)
-            - Filled Like & Dislike icons when active + live countdown timestamp on inline Home autoplay previews
-            - Updated autoplay label to "Both Wi-Fi and mobile data"
-            - Inline chapter label next to playback time (`00:18 / 05:16 · Intro ›`)
-            - Minimal player controls (runtime moved left, redundant Quality/Speed/Download moved into Settings gear, quick Chapters icon)
-            - Redesigned compact, scrollable Player Settings sheet (landscape-safe width, clean hairline groups, crisp On/Off pills)
-            - Expanded Sentry reporting to capture all player failures (`no_playable_streams`, `recovery_failed`, `load_stream_failed`) and download errors
-            - Integrated Sentry error & stream-recovery monitoring (privacy-first, no PII, signed URLs scrubbed)
-            - New YouTube-style Player Settings gear sheet (Quality, Speed, Download, Ambient mode, SponsorBlock, Sleep timer, Chapters, Queue)
-            - Dedicated full-screen Playlist screen (Play all, Shuffle, Rename, Delete, Remove item)
-            - Cleaner player controls (Previous/Next replacing ±10s, direct Chapter chip below title, compact bottom sheets)
-            - Fixed Tech Review / 2:1 Univisium playback (`960p`/`1280p`/`1920p` streams) and smart recommendation queue chaining
-            - Home icon scrolls to top, Save opens playlist picker, and trimmed avatar menu
-            - YouTube-style video options sheet (Play next/last, Watch Later, Save to playlist, Download, Share, Interested, Not interested, Don't recommend channel) wired into `LocalTasteEngine`
-            - Local playlists (`Library → Playlists`) with Play all & Shuffle
-            - Interactive Up Next queue (move up/down, remove, shuffle, Repeat off/all/one)
-            - Video chapters parsed from descriptions with timeline dividers and chapter jumper sheet
-            - On-device zero-login recommendation engine (`LocalTasteEngine`, inspired by Flow Android Client): topic maturity gating, staleness rotation, time-of-day taste buckets, anti-repetition impression suppression, and creator diversity
-            - Offline mode: clear "No internet connection" Home state, floating Offline pill, auto-open Downloads when offline, and auto-reload on reconnect
-            - Filtered out unplayable Members-only videos from Home, chips, infinite scroll, Subscriptions, and Related feeds
-            - Accelerated parallel chunked offline Downloads (4x 2 MB `Range` workers) with live `MB/s` speed readout
-            - Download icon directly inside player controls + clearer `LockKeyhole` / `LockKeyholeOpen` state icons
-            - In-app offline Downloads (Audio only / 360p–4K) with Nuvio quality selector, live progress bar, and Library → Downloads tab
-            - Sleep timer (`10m`–`60m` or `End of video`) right in the player action bar
-            - SponsorBlock segment markers on the YouTube-style bottom-edge progress bar
-            - SponsorBlock auto-skip (privacy-preserving SHA-256 prefix lookup) with floating Undo pill
-            - Fixed playback persisting after clearing from Recents + seamless session restore if Activity recreates
-            - In-app GitHub Releases updater with SHA-256 verification and Settings check
-            - Cinematic Home with `50%` full-bleed Hero (`1:1` YouTube Music artwork fallback) and dynamic YouTube filter pills (`All` default)
-            - Morphing single-surface player (full portrait/landscape, floating YouTube-style mini-player, PiP, background audio)
-            - Always-visible interactive bottom-edge progress bar with preview timestamp
-            - Related Videos with dynamic Watch-Next filter pills and smooth transitions
-            - Description sheet with clickable timestamps & URLs, Comments with replies, and synced LRCLIB lyrics
-            - Channel Profiles, Subscriptions tab, live Search with always-visible Recent Searches, and preserved tab state
-            - Fail-fast HTTP 403/410/416 recovery with client rotation and mid-playback stall watchdog
-            - System Control Panel, Lock Screen & Samsung One UI Now Bar playback controls
-            - Eliminated mini-player morph recomposition and pill-scroll jitter
+            - Added an offline About & Legal section with categorized FAQs, draft Terms and Privacy documents, and dependency attributions.
+            - Improved Watch Party synchronization, playback recovery, and guest behavior when the host disconnects. A configured Supabase project with the Watch Party SQL migration is required.
+            - Improved stream recovery to reduce stale playback state and repeated seeking.
