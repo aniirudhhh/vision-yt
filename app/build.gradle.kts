@@ -45,8 +45,8 @@ android {
         applicationId = "com.nuvioyt.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 31
-        versionName = "0.3.0"
+        versionCode = 32
+        versionName = "0.3.1"
         buildConfigField("String", "SUPABASE_URL", buildConfigString(supabaseUrl))
         buildConfigField("String", "SUPABASE_PUBLISHABLE_KEY", buildConfigString(supabasePublishableKey))
     }

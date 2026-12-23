@@ -11,6 +11,9 @@
 -keep public class com.nuvioyt.app.NuvioYTApp { *; }
 -keep public class com.nuvioyt.app.player.PlaybackService { *; }
 
+# WorkManager creates its generated Room database through reflection at startup.
+-keep class androidx.work.impl.WorkDatabase_Impl { public <init>(); }
+
 # NewPipeExtractor + Rhino JS engine (cipher / n-param deobfuscation uses reflection)
 -keep class org.schabi.newpipe.** { *; }
 -keep class org.mozilla.** { *; }
