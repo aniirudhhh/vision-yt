@@ -29,7 +29,7 @@ export async function Hero() {
 
           <Reveal delay={0.05} className="mt-7">
             <Image
-              src="/images/vision-wordmark.png"
+              src="/images/vision-wordmark-light.png"
               alt="VISION"
               width={257}
               height={113}
