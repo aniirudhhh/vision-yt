@@ -250,20 +250,6 @@
 /* ------------------------------------------------------------------ */
 /*  Motion                                                             */
 /* ------------------------------------------------------------------ */
-@keyframes float-soft {
-  0%,
-  100% {
-    transform: translateY(0);
-  }
-  50% {
-    transform: translateY(-10px);
-  }
-}
-
-.animate-float {
-  animation: float-soft 7s var(--ease-soft) infinite;
-}
-
 @keyframes marquee-x {
   from {
     transform: translateX(0);

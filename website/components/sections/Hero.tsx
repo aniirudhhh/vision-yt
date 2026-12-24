@@ -83,7 +83,7 @@ export async function Hero() {
             className="glow left-1/2 top-1/2 h-[360px] w-[360px] -translate-x-1/2 -translate-y-1/2"
             aria-hidden="true"
           />
-          <div className="animate-float relative">
+          <div className="relative">
             <DeviceFrame
               src={hero.src}
               alt={hero.alt}
