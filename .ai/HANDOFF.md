@@ -22,7 +22,7 @@
 - **SEARCH-MIXED-DEVICE:** Verify filter switching, pagination, and opening channel/playlist results when the test app is available in the foreground.
 - **CHANNEL-SORT-DEVICE:** Select Popular and verify results/order on-device.
 - **ANR-FGS-SOAK:** Playback start/pause/resume/stop and longer ANR observation remain untested; do not bypass keyguard or interact with another app.
-- Run `git diff --check` after final documentation edits. The RC branch is pushed; publish `v0.4.0-rc.1` only as a prerelease after interactive device QA, and do not tag stable `v0.4.0` until the remaining checks pass. If the RC tag is published, stable needs a higher version code.
+- Run `git diff --check` after final documentation edits. The RC branch is pushed; publish `v0.4.0-rc.1` as a prerelease, but do not tag stable `v0.4.0` until the remaining device checks pass. If the RC tag is published, stable needs a higher version code.
 
 ## Release Context
 - The stable release is still `v0.3.2` / code `33`; its tag-triggered workflow builds optimized and unminified APKs.
