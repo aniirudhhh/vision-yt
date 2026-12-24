@@ -11,11 +11,11 @@ None currently recorded.
 ### RELEASE-0.4.0-RC1 — Prepare and verify the 0.4.0 release candidate
 
 - **Priority:** P1
-- **Status:** IN PROGRESS — candidate is committed on `release/0.4.0-rc.1`; local build/install and the Search landing screen succeeded. Remaining interactive device QA and RC publication are pending.
+- **Status:** IN PROGRESS — candidate is committed and pushed on `release/0.4.0-rc.1`; local build/install and the Search landing screen succeeded. Remaining interactive device QA and RC tagging are pending.
 - **Responsible agent:** Copilot
 - **Relevant files/modules:** `app/build.gradle.kts`; release workflow; Search, Home, channel, and player flows
 - **Dependencies:** `SEARCH-MIXED-DEVICE`, `CHANNEL-SORT-DEVICE`, `ANR-FGS-SOAK`
-- **Acceptance criteria:** Keep the candidate at `0.4.0-rc.1` / code `34`; full unit tests and optimized release build pass; install only as `com.nuvioyt.app.localtest`; complete on-device smoke checks before stable tagging; use CI release signing for any GitHub release. Build/install and initial Search results passed. Filter switching and other interactive checks remain unverified; the release branch is committed but not pushed or tagged.
+- **Acceptance criteria:** Keep the candidate at `0.4.0-rc.1` / code `34`; full unit tests and optimized release build pass; install only as `com.nuvioyt.app.localtest`; complete on-device smoke checks before stable tagging; use CI release signing for any GitHub release. Build/install and initial Search results passed. Filter switching and other interactive checks remain unverified; the release branch is pushed but not tagged.
 
 ### CHANNEL-SORT-DEVICE — Verify channel sort selection and compact menu on-device
 

@@ -1,12 +1,12 @@
 # Current State
 
 Last synchronized: 2026-12-24
-Latest commit: `f151591` (`v0.3.2`); channel-sorting/About/pagination work, global mixed-search work, and shared-memory updates are uncommitted.
+Stable main remains at `f151591` (`v0.3.2`); the accumulated feature work and RC changes are committed and pushed on `release/0.4.0-rc.1`.
 
 ## Release candidate
 
 - **IN PROGRESS** — Local VISION `0.4.0-rc.1` candidate uses version code `34`. Full JVM unit tests and `:app:assembleRelease` passed; candidate metadata was verified as `com.nuvioyt.app.localtest` and installed on `SM_S921E` (`RZCY82GLMDN`). The app process remained alive with no fresh fatal-exception log. Search loaded a `t-series` query and displayed the four filter chips/results; filter-switch automation then failed to obtain an idle UI tree and focus moved away from NuvioYT, so device interaction stopped.
-- **NOT PUBLISHED** — Candidate changes are committed on `release/0.4.0-rc.1`; the branch and tag have not been pushed. Local release-signing environment variables are absent, so the isolated local candidate uses debug signing. A GitHub release must use the configured CI signing secrets.
+- **NOT PUBLISHED** — Candidate changes are committed and pushed on `release/0.4.0-rc.1`; no RC or stable tag/release has been created. Local release-signing environment variables are absent, so the isolated local candidate uses debug signing. A GitHub release must use the configured CI signing secrets.
 - **NEEDS VERIFICATION** — Search, Home tab/pagination, channel sort, and playback/ANR device checks remain outstanding. Do not publish a stable `v0.4.0` until those checks are completed; if `v0.4.0-rc.1` is published, stable should use a higher version code.
 
 ## Verified implementation and release
