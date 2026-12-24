@@ -1,0 +1,291 @@
+@import "tailwindcss";
+
+/* ------------------------------------------------------------------ */
+/*  VISION design tokens                                               */
+/* ------------------------------------------------------------------ */
+@theme {
+  /* Core monochrome palette */
+  --color-ink: #050506;
+  --color-ink-2: #08080a;
+  --color-surface: #0e0e11;
+  --color-surface-2: #141418;
+  --color-surface-3: #1a1a1f;
+
+  --color-line: #232329;
+  --color-line-soft: #17171b;
+  --color-line-strong: #2e2e35;
+
+  --color-fg: #f4f4f5;
+  --color-fg-strong: #ffffff;
+  --color-muted: #a2a2ab;
+  --color-faint: #6d6d76;
+  --color-ghost: #4a4a52;
+
+  /* Typography */
+  --font-sans: var(--font-jetbrains-sans), ui-sans-serif, system-ui,
+    -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas,
+    "Liberation Mono", monospace;
+
+  /* Radii */
+  --radius-xs: 6px;
+  --radius-sm: 10px;
+  --radius-md: 14px;
+  --radius-lg: 20px;
+  --radius-xl: 28px;
+  --radius-pill: 999px;
+
+  /* Motion */
+  --ease-soft: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-out-cubic: cubic-bezier(0.33, 1, 0.68, 1);
+
+  /* Shadows */
+  --shadow-soft: 0 24px 60px -24px rgba(0, 0, 0, 0.85);
+  --shadow-lift: 0 40px 90px -30px rgba(0, 0, 0, 0.9);
+}
+
+/* ------------------------------------------------------------------ */
+/*  Base                                                               */
+/* ------------------------------------------------------------------ */
+@layer base {
+  * {
+    border-color: var(--color-line);
+  }
+
+  html {
+    scroll-behavior: smooth;
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
+
+  body {
+    background-color: var(--color-ink);
+    color: var(--color-fg);
+    font-family: var(--font-sans);
+    font-feature-settings: "cv11", "ss01";
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+    overflow-x: hidden;
+  }
+
+  ::selection {
+    background: rgba(255, 255, 255, 0.16);
+    color: #fff;
+  }
+
+  :focus-visible {
+    outline: 2px solid rgba(255, 255, 255, 0.65);
+    outline-offset: 2px;
+    border-radius: 4px;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    letter-spacing: -0.03em;
+    font-weight: 600;
+    color: var(--color-fg-strong);
+  }
+
+  /* Scrollbar */
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  ::-webkit-scrollbar-track {
+    background: var(--color-ink);
+  }
+  ::-webkit-scrollbar-thumb {
+    background: #26262c;
+    border-radius: 999px;
+    border: 2px solid var(--color-ink);
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background: #34343c;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/*  Utilities                                                          */
+/* ------------------------------------------------------------------ */
+@utility container-page {
+  width: 100%;
+  max-width: 80rem;
+  margin-inline: auto;
+  padding-inline: 1.25rem;
+}
+
+@utility section {
+  padding-block: 5rem;
+}
+
+@utility eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--color-faint);
+}
+
+@utility card {
+  position: relative;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--color-line);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.02), rgba(255, 255, 255, 0)),
+    var(--color-surface);
+}
+
+@utility hairline {
+  border-top: 1px solid var(--color-line);
+}
+
+@utility text-balance-tight {
+  text-wrap: balance;
+}
+
+/* ------------------------------------------------------------------ */
+/*  Decorative helpers                                                 */
+/* ------------------------------------------------------------------ */
+.glow {
+  position: absolute;
+  border-radius: 999px;
+  filter: blur(90px);
+  pointer-events: none;
+  background: radial-gradient(
+    circle,
+    rgba(255, 255, 255, 0.12),
+    rgba(255, 255, 255, 0) 70%
+  );
+}
+
+.grid-lines {
+  background-image: linear-gradient(
+      to right,
+      rgba(255, 255, 255, 0.035) 1px,
+      transparent 1px
+    ),
+    linear-gradient(to bottom, rgba(255, 255, 255, 0.035) 1px, transparent 1px);
+  background-size: 64px 64px;
+  mask-image: radial-gradient(ellipse 80% 60% at 50% 0%, #000 40%, transparent 100%);
+  -webkit-mask-image: radial-gradient(
+    ellipse 80% 60% at 50% 0%,
+    #000 40%,
+    transparent 100%
+  );
+}
+
+.noise {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.4'/%3E%3C/svg%3E");
+}
+
+.device-frame {
+  position: relative;
+  border-radius: 2.5rem;
+  border: 1px solid var(--color-line-strong);
+  background: #0b0b0d;
+  padding: 0.4rem;
+  box-shadow: var(--shadow-lift);
+}
+
+/* ------------------------------------------------------------------ */
+/*  Long-form prose                                                    */
+/* ------------------------------------------------------------------ */
+.prose-vision {
+  color: var(--color-muted);
+  line-height: 1.75;
+  font-size: 1rem;
+}
+.prose-vision h2 {
+  color: var(--color-fg-strong);
+  font-size: 1.375rem;
+  margin-top: 2.75rem;
+  margin-bottom: 0.75rem;
+}
+.prose-vision h3 {
+  color: var(--color-fg-strong);
+  font-size: 1.0625rem;
+  margin-top: 1.75rem;
+  margin-bottom: 0.5rem;
+}
+.prose-vision p {
+  margin-bottom: 1rem;
+}
+.prose-vision ul {
+  margin: 0.5rem 0 1.25rem 0;
+  padding-left: 1.1rem;
+  list-style: disc;
+}
+.prose-vision li {
+  margin-bottom: 0.5rem;
+}
+.prose-vision a {
+  color: var(--color-fg);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: var(--color-line-strong);
+}
+.prose-vision a:hover {
+  text-decoration-color: var(--color-muted);
+}
+.prose-vision code {
+  font-family: var(--font-mono);
+  font-size: 0.85em;
+  background: var(--color-surface-2);
+  border: 1px solid var(--color-line);
+  border-radius: 5px;
+  padding: 0.1em 0.35em;
+  color: var(--color-fg);
+}
+.prose-vision strong {
+  color: var(--color-fg-strong);
+  font-weight: 600;
+}
+
+/* ------------------------------------------------------------------ */
+/*  Motion                                                             */
+/* ------------------------------------------------------------------ */
+@keyframes float-soft {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-10px);
+  }
+}
+
+.animate-float {
+  animation: float-soft 7s var(--ease-soft) infinite;
+}
+
+@keyframes marquee-x {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-50%);
+  }
+}
+
+.animate-marquee {
+  animation: marquee-x 40s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+}
