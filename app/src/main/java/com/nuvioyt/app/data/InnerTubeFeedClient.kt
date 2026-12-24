@@ -16,6 +16,9 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
+import java.io.IOException
+import java.net.URI
+import java.net.URISyntaxException
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -481,6 +484,98 @@ object InnerTubeFeedClient {
     internal suspend fun getClientConfig(cookies: String?): Pair<String, String> = withContext(Dispatchers.IO) {
         val cfg = fetchWebClientConfig(cookies.orEmpty())
         cfg.apiKey to cfg.clientVersion
+    }
+
+    internal suspend fun fetchPublicChannelTotalViews(channelUrl: String): Long? = withContext(Dispatchers.IO) {
+        val aboutUrl = channelAboutUrl(channelUrl) ?: return@withContext null
+        val request = Request.Builder()
+            .url(aboutUrl)
+            .header("User-Agent", YT_USER_AGENT)
+            .header("Accept-Language", "en-US,en;q=0.9")
+            .build()
+        try {
+            YouTubeEngine.httpClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    Log.w(TAG, "Channel About request failed HTTP ${response.code}")
+                    null
+                } else {
+                    parseChannelTotalViewsFromAboutHtml(response.body.string())
+                }
+            }
+        } catch (err: IOException) {
+            Log.w(TAG, "Channel About request failed: ${err.message}")
+            null
+        }
+    }
+
+    internal fun channelAboutUrl(channelUrl: String): String? {
+        val uri = try {
+            URI(channelUrl)
+        } catch (_: URISyntaxException) {
+            return null
+        }
+        if (uri.scheme?.lowercase() !in setOf("http", "https")) return null
+        if (uri.host?.lowercase() !in setOf("youtube.com", "www.youtube.com", "m.youtube.com")) return null
+        val path = uri.rawPath?.trimEnd('/')?.takeIf { it.isNotBlank() && it != "/" } ?: return null
+        val channelPath = path.removeSuffix("/about").takeIf { it.isNotBlank() && it != "/" } ?: return null
+        return "$ORIGIN$channelPath/about"
+    }
+
+    internal fun parseChannelTotalViewsFromAboutHtml(html: String): Long? {
+        val assignment = Regex("""ytInitialData\s*=""").find(html) ?: return null
+        val jsonStart = html.indexOf('{', assignment.range.last + 1)
+        if (jsonStart < 0) return null
+        val jsonEnd = findJsonObjectEnd(html, jsonStart) ?: return null
+        val root = runCatching {
+            json.parseToJsonElement(html.substring(jsonStart, jsonEnd + 1)) as? JsonObject
+        }.getOrNull() ?: return null
+        val viewText = findAboutChannelViewsText(root) ?: return null
+        return parseViews(viewText).takeIf { it >= 0L }
+    }
+
+    private fun findJsonObjectEnd(text: String, start: Int): Int? {
+        var depth = 0
+        var inString = false
+        var escaped = false
+        for (index in start until text.length) {
+            val char = text[index]
+            if (inString) {
+                if (escaped) {
+                    escaped = false
+                } else {
+                    when (char) {
+                        '\\' -> escaped = true
+                        '"' -> inString = false
+                    }
+                }
+            } else {
+                when (char) {
+                    '"' -> inString = true
+                    '{' -> depth++
+                    '}' -> {
+                        depth--
+                        if (depth == 0) return index
+                    }
+                }
+            }
+        }
+        return null
+    }
+
+    private fun findAboutChannelViewsText(node: JsonElement): String? {
+        return when (node) {
+            is JsonObject -> {
+                val about = node["aboutChannelViewModel"] as? JsonObject
+                val viewText = about?.get("viewCountText")?.jsonPrimitive?.contentOrNull
+                if (!viewText.isNullOrBlank()) {
+                    viewText
+                } else {
+                    node.values.firstNotNullOfOrNull(::findAboutChannelViewsText)
+                }
+            }
+            is JsonArray -> node.firstNotNullOfOrNull(::findAboutChannelViewsText)
+            else -> null
+        }
     }
 
     private fun findContinuationToken(node: JsonElement?): String? {

@@ -1,6 +1,8 @@
 package com.nuvioyt.app.ui.screens
 
+import android.view.LayoutInflater
 import androidx.compose.animation.animateColorAsState
+import com.nuvioyt.app.R
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
@@ -186,14 +188,8 @@ fun HomeScreen(
         }
     }
 
-    val videos = remember(feeds, settings.defaultHomeTab) {
-        when (settings.defaultHomeTab) {
-            "Bhojpuri" -> feeds?.bhojpuri.orEmpty()
-            "90s Jhankar" -> feeds?.jhankar.orEmpty()
-            "Arijit & Hindi" -> feeds?.arijit.orEmpty()
-            "Trending" -> feeds?.trending.orEmpty()
-            else -> feeds?.forYou.orEmpty()
-        }
+    val videos = remember(feeds) {
+        feeds?.forYou.orEmpty()
     }
 
     // Resolve the top 1:1 music cover only when the feed's lead video actually changes
@@ -340,9 +336,9 @@ fun HomeScreen(
                 val more = if (currentChip != null && !currentChip.isAll) {
                     val chipMore = InnerTubeFeedClient.loadMoreHomeChipFeed(currentChip, existingIds)
                     if (chipMore.isNotEmpty()) chipMore
-                    else TasteStore.loadMoreHomeVideos(existingIds, nextPage)
+                    else TasteStore.loadMoreHomeVideos(existingIds, nextPage, settings.defaultHomeTab)
                 } else {
-                    TasteStore.loadMoreHomeVideos(existingIds, nextPage)
+                    TasteStore.loadMoreHomeVideos(existingIds, nextPage, settings.defaultHomeTab)
                 }
                 if (more.isNotEmpty()) {
                     if (currentChip != null && !currentChip.isAll) {
@@ -592,7 +588,7 @@ fun HomeScreen(
                                         Box(modifier = Modifier.fillMaxSize()) {
                                             AndroidView(
                                                 factory = { ctx ->
-                                                    PlayerView(ctx).apply {
+                                                    (LayoutInflater.from(ctx).inflate(R.layout.vision_player_view, null, false) as PlayerView).apply {
                                                         useController = false
                                                         resizeMode = AspectRatioFrameLayout.RESIZE_MODE_ZOOM
                                                         setShutterBackgroundColor(android.graphics.Color.TRANSPARENT)

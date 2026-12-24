@@ -2,12 +2,9 @@ package com.nuvioyt.app.ui.screens
 
 import com.nuvioyt.app.ui.components.VisionIcons
 
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -24,13 +21,16 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -39,21 +39,22 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
+import com.nuvioyt.app.ui.nuvio.components.NuvioChip
 import com.nuvioyt.app.ui.nuvio.components.NuvioFloatingBottomSheet
-import com.nuvioyt.app.ui.nuvio.components.NuvioSheetActionRow
 import com.nuvioyt.app.ui.nuvio.theme.nuvioPalette
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -70,48 +71,40 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import com.nuvioyt.app.data.ChannelEngine
 import com.nuvioyt.app.data.ChannelNavRequest
+import com.nuvioyt.app.data.ChannelPlaylistItem
+import com.nuvioyt.app.data.SearchFilter
+import com.nuvioyt.app.data.SearchResultItem
 import com.nuvioyt.app.data.TasteStore
 import com.nuvioyt.app.data.VideoItem
 import com.nuvioyt.app.data.YouTubeEngine
-import com.nuvioyt.app.data.formatDuration
+import com.nuvioyt.app.data.formatSubscribers
 import com.nuvioyt.app.ui.components.VideoFeedCard
+import com.nuvioyt.app.ui.components.VideoListRow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import org.schabi.newpipe.extractor.Page
 import kotlin.math.abs
 
 private val NuvioBg = Color.Black
 private val NuvioSurfaceCard = Color(0xFF1A1A1A)
-private val NuvioBorderDefault = Color(0xFF252A2A)
 private val NuvioTextPrimary = Color(0xFFF5F7F8)
 private val NuvioTextMuted = Color(0xFF969CA3)
 
-private val DiscoverCatalogOptions = listOf(
-    "for_you" to "For You",
-    "bhojpuri" to "Bhojpuri Hits",
-    "jhankar" to "90s Jhankar",
-    "arijit" to "Arijit & Hindi",
-    "trending" to "Trending",
-)
-
-private val DiscoverLengthOptions = listOf(
-    "all" to "All Videos",
-    "songs" to "Songs (< 8m)",
-    "long" to "Long (8m+)",
-)
-
 /**
- * Pixel-faithful port of NuvioMobile's SearchScreen + SearchDiscoverContent + NuvioInputField
- * + NuvioDropdownChip, backed by on-device NewPipeExtractor & local TasteStore.
+ * Clean monochrome Search screen with mixed results (videos, channels, playlists),
+ * native filter chips, infinite lazy loading, and recent search history.
  */
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun SearchScreen(
-    feeds: TasteStore.FeedData?,
+    feeds: TasteStore.FeedData? = null,
     onPlayVideo: (VideoItem) -> Unit,
     onOpenChannel: (ChannelNavRequest) -> Unit = {},
     onMoreClick: (VideoItem) -> Unit = {},
 ) {
+    val palette = MaterialTheme.nuvioPalette
     val listState = rememberLazyListState()
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -122,20 +115,33 @@ fun SearchScreen(
     }
 
     var query by rememberSaveable { mutableStateOf("") }
+    var submittedQuery by rememberSaveable { mutableStateOf<String?>(null) }
+    var selectedFilter by rememberSaveable { mutableStateOf(SearchFilter.ALL) }
     var lastRequestedQuery by rememberSaveable { mutableStateOf<String?>(null) }
+    var lastRequestedFilter by rememberSaveable { mutableStateOf(SearchFilter.ALL) }
     var isSearchFocused by remember { mutableStateOf(false) }
     var isSearching by remember { mutableStateOf(false) }
-    var results by remember { mutableStateOf<List<VideoItem>>(emptyList()) }
+    var isLoadingMore by remember { mutableStateOf(false) }
+    var results by remember { mutableStateOf<List<SearchResultItem>>(emptyList()) }
+    var remoteSuggestions by remember { mutableStateOf<List<String>>(emptyList()) }
+    var searchNextPage by remember { mutableStateOf<Page?>(null) }
+    var cachedQuery by remember { mutableStateOf<String?>(null) }
+    var filterPages by remember { mutableStateOf<Map<SearchFilter, YouTubeEngine.SearchPage>>(emptyMap()) }
     var recentSearches by remember { mutableStateOf(TasteStore.profile.searches) }
     val scope = rememberCoroutineScope()
 
-    var selectedCatalogKey by rememberSaveable { mutableStateOf("for_you") }
-    var selectedLengthKey by rememberSaveable { mutableStateOf("all") }
-
-    val discoverInFocus by remember(query, listState) {
-        derivedStateOf { query.isBlank() && listState.firstVisibleItemIndex > 0 }
+    val showSuggestions = isSearchFocused && query.isNotBlank()
+    val mergedSuggestions = remember(query, recentSearches, remoteSuggestions) {
+        YouTubeEngine.mergeSearchSuggestions(
+            query = query,
+            recentSearches = recentSearches,
+            remoteSuggestions = remoteSuggestions,
+        )
     }
-    val headerTitle = if (discoverInFocus) "Discover" else "Search"
+
+    var activePlaylist by remember { mutableStateOf<ChannelPlaylistItem?>(null) }
+    var playlistVideos by remember { mutableStateOf<List<VideoItem>>(emptyList()) }
+    var isLoadingPlaylist by remember { mutableStateOf(false) }
 
     // Hide the soft keyboard only on a real user scroll drag (never on tap wobble,
     // adjustResize layout passes, or Recent Searches insertion).
@@ -151,49 +157,168 @@ fun SearchScreen(
         }
     }
 
-    // Exact Nuvio 350ms debounced live search as you type + always reset list scroll to top.
-    LaunchedEffect(query) {
-        val normalized = query.trim()
-        recentSearches = TasteStore.profile.searches
-        if (normalized.isBlank()) {
-            lastRequestedQuery = null
+    // Load remote playlist preview sheet items when a playlist result is tapped.
+    LaunchedEffect(activePlaylist?.url) {
+        val pl = activePlaylist ?: return@LaunchedEffect
+        playlistVideos = emptyList()
+        isLoadingPlaylist = true
+        try {
+            playlistVideos = ChannelEngine.loadPlaylistVideos(pl.url)
+        } finally {
+            isLoadingPlaylist = false
+        }
+    }
+
+    // Submit a query (from keyboard Search, tapping a suggestion, or tapping a recent search).
+    fun submitSearch(rawQuery: String) {
+        val normalized = rawQuery.trim()
+        if (normalized.isBlank()) return
+        val isNewQuery = lastRequestedQuery != normalized
+        query = normalized
+        if (isNewQuery) {
+            selectedFilter = SearchFilter.ALL
+            filterPages = emptyMap()
+            cachedQuery = normalized
             results = emptyList()
+            searchNextPage = null
+            isLoadingMore = false
+            isSearching = true
+            lastRequestedFilter = SearchFilter.ALL
+        }
+        submittedQuery = normalized
+        focusManager.clearFocus()
+        keyboardController?.hide()
+        scope.launch { runCatching { listState.scrollToItem(0) } }
+    }
+
+    // Switch filters without ever showing stale items from the previous tab.
+    fun selectFilter(filter: SearchFilter) {
+        if (filter == selectedFilter) return
+        val normalized = submittedQuery?.trim().orEmpty()
+        selectedFilter = filter
+        isLoadingMore = false
+        val cached = if (cachedQuery == normalized) filterPages[filter] else null
+        if (cached != null) {
+            results = cached.items
+            searchNextPage = cached.nextPage
+            lastRequestedQuery = normalized
+            lastRequestedFilter = filter
             isSearching = false
+        } else {
+            results = emptyList()
+            searchNextPage = null
+            lastRequestedFilter = filter
+            isSearching = normalized.isNotBlank()
+        }
+    }
+
+    // Fetch live YouTube autocomplete suggestions while user types.
+    LaunchedEffect(query, isSearchFocused) {
+        val normalized = query.trim()
+        if (!isSearchFocused || normalized.isBlank()) {
+            return@LaunchedEffect
+        }
+        delay(180)
+        remoteSuggestions = YouTubeEngine.searchSuggestions(normalized)
+    }
+
+    // Clear results when the search box is emptied.
+    LaunchedEffect(query) {
+        recentSearches = TasteStore.profile.searches
+        if (query.isBlank()) {
+            submittedQuery = null
+            remoteSuggestions = emptyList()
+            cachedQuery = null
+            filterPages = emptyMap()
+            lastRequestedQuery = null
+            lastRequestedFilter = selectedFilter
+            results = emptyList()
+            searchNextPage = null
+            isSearching = false
+            isLoadingMore = false
+            runCatching { listState.scrollToItem(0) }
+        }
+    }
+
+    // Run search for submitted query; instant cached filter switches.
+    LaunchedEffect(submittedQuery, selectedFilter) {
+        val normalized = submittedQuery?.trim().orEmpty()
+        if (normalized.isBlank()) return@LaunchedEffect
+        val cached = if (cachedQuery == normalized) filterPages[selectedFilter] else null
+        if (cached != null) {
+            results = cached.items
+            searchNextPage = cached.nextPage
+            lastRequestedQuery = normalized
+            lastRequestedFilter = selectedFilter
+            isSearching = false
+            isLoadingMore = false
             runCatching { listState.scrollToItem(0) }
             return@LaunchedEffect
         }
-        delay(350)
+        if (cachedQuery != normalized) {
+            filterPages = emptyMap()
+            cachedQuery = normalized
+        }
+        // Clear old items immediately so switching filters/queries shows a clean skeleton, never stale results.
+        results = emptyList()
+        searchNextPage = null
+        isLoadingMore = false
         isSearching = true
         lastRequestedQuery = normalized
+        lastRequestedFilter = selectedFilter
         runCatching { listState.scrollToItem(0) }
-        val found = YouTubeEngine.searchVideos(normalized)
-        results = found
+        val page = YouTubeEngine.searchPage(normalized, selectedFilter, null)
+        results = page.items
+        searchNextPage = page.nextPage
+        filterPages = filterPages + (selectedFilter to page)
         isSearching = false
         runCatching { listState.scrollToItem(0) }
-        if (found.isNotEmpty()) {
+        if (page.items.isNotEmpty()) {
             TasteStore.recordSearch(normalized)
             recentSearches = TasteStore.profile.searches
         }
     }
 
-    val discoverItems = remember(feeds, selectedCatalogKey, selectedLengthKey) {
-        val base = when (selectedCatalogKey) {
-            "bhojpuri" -> feeds?.bhojpuri.orEmpty()
-            "jhankar" -> feeds?.jhankar.orEmpty()
-            "arijit" -> feeds?.arijit.orEmpty()
-            "trending" -> feeds?.trending.orEmpty()
-            else -> feeds?.forYou.orEmpty()
-        }
-        when (selectedLengthKey) {
-            "songs" -> base.filter { it.durationSec in 1..480 }
-            "long" -> base.filter { it.durationSec > 480 }
-            else -> base
+    // Infinite lazy loading as user scrolls near the end of search results.
+    LaunchedEffect(lastRequestedQuery, lastRequestedFilter) {
+        val activeQuery = lastRequestedQuery ?: return@LaunchedEffect
+        val activeFilter = lastRequestedFilter
+        snapshotFlow {
+            val info = listState.layoutInfo
+            val last = info.visibleItemsInfo.lastOrNull()?.index ?: 0
+            searchNextPage.takeIf {
+                it != null &&
+                    !isLoadingMore &&
+                    !isSearching &&
+                    !showSuggestions &&
+                    info.totalItemsCount > 0 &&
+                    last >= info.totalItemsCount - 3
+            }
+        }.collect { page ->
+            if (page == null) return@collect
+            isLoadingMore = true
+            try {
+                val more = YouTubeEngine.searchPage(activeQuery, activeFilter, page)
+                if (submittedQuery?.trim() == activeQuery && selectedFilter == activeFilter) {
+                    val merged = YouTubeEngine.mergeSearchResults(results, more.items)
+                    val nextCursor = if (more.items.isNotEmpty() && merged.size > results.size) {
+                        more.nextPage
+                    } else {
+                        null
+                    }
+                    results = merged
+                    searchNextPage = nextCursor
+                    if (cachedQuery == activeQuery) {
+                        filterPages = filterPages + (activeFilter to YouTubeEngine.SearchPage(merged, nextCursor))
+                    }
+                }
+            } finally {
+                isLoadingMore = false
+            }
         }
     }
-    val selectedCatalogLabel = DiscoverCatalogOptions.firstOrNull { it.first == selectedCatalogKey }?.second ?: "For You"
-    val selectedLengthLabel = DiscoverLengthOptions.firstOrNull { it.first == selectedLengthKey }?.second ?: "All Videos"
 
-    // Keep header + search input outside LazyColumn's stickyHeader so inserting Recent searches
+    // Keep header + search input outside LazyColumn so inserting Recent searches
     // or resizing for the IME never detaches the TextField's InputConnection.
     Column(
         modifier = Modifier
@@ -206,22 +331,16 @@ fun SearchScreen(
                 .background(NuvioBg)
                 .statusBarsPadding(),
         ) {
-            AnimatedContent(
-                targetState = headerTitle,
-                transitionSpec = { fadeIn() togetherWith fadeOut() },
-                label = "search_header_title",
-            ) { currentTitle ->
-                Text(
-                    text = currentTitle,
-                    color = NuvioTextPrimary,
-                    fontSize = 30.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = (-0.5).sp,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 6.dp),
-                )
-            }
+            Text(
+                text = "Search",
+                color = NuvioTextPrimary,
+                fontSize = 30.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = (-0.5).sp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 6.dp),
+            )
 
             OutlinedTextField(
                 value = query,
@@ -240,22 +359,16 @@ fun SearchScreen(
                 shape = RoundedCornerShape(16.dp), // NuvioTokens.Radius.xl
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(
-                    onSearch = {
-                        val normalized = query.trim()
-                        if (normalized.length >= 2) {
-                            TasteStore.recordSearch(normalized)
-                            recentSearches = TasteStore.profile.searches
-                        }
-                        scope.launch { runCatching { listState.scrollToItem(0) } }
-                        focusManager.clearFocus()
-                        keyboardController?.hide()
-                    },
+                    onSearch = { submitSearch(query) },
                 ),
                 placeholder = {
                     Text(
-                        text = "Search videos, songs, artists...",
+                        text = "Search videos, channels...",
                         color = NuvioTextMuted,
                         fontSize = 16.sp,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 },
                 textStyle = MaterialTheme.typography.bodyLarge.copy(
@@ -283,6 +396,25 @@ fun SearchScreen(
                     cursorColor = MaterialTheme.nuvioPalette.accent,
                 ),
             )
+
+            if (!showSuggestions && !submittedQuery.isNullOrBlank()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(start = 16.dp, end = 16.dp, top = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    SearchFilter.entries.forEach { filter ->
+                        NuvioChip(
+                            label = filter.label,
+                            selected = selectedFilter == filter,
+                            onClick = { selectFilter(filter) },
+                            compact = true,
+                        )
+                    }
+                }
+            }
 
             Spacer(Modifier.height(14.dp))
         }
@@ -332,18 +464,13 @@ fun SearchScreen(
                             )
                         }
                         Spacer(Modifier.height(2.dp))
-                        val visibleRecents = if (isSearchFocused) recentSearches else recentSearches.take(5)
+                        val visibleRecents = if (isSearchFocused) recentSearches else recentSearches.take(8)
                         visibleRecents.forEach { recent ->
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(14.dp))
-                                    .clickable {
-                                        query = recent
-                                        focusManager.clearFocus()
-                                        keyboardController?.hide()
-                                        scope.launch { runCatching { listState.scrollToItem(0) } }
-                                    }
+                                    .clickable { submitSearch(recent) }
                                     .padding(start = 4.dp, end = 0.dp, top = 2.dp, bottom = 2.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
@@ -381,96 +508,139 @@ fun SearchScreen(
                         Spacer(Modifier.height(10.dp))
                     }
                 }
-            }
-
-            // Exact Nuvio Discover Header + Dropdown Chips + Context Label + 2-Column Grid
-            item(key = "discover_header") {
-                Text(
-                    text = "Discover",
-                    color = NuvioTextPrimary,
-                    fontSize = 20.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                )
-            }
-
-            item(key = "discover_filters") {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    NuvioDropdownChip(
-                        title = "Catalog",
-                        label = selectedCatalogLabel,
-                        selectedKey = selectedCatalogKey,
-                        options = DiscoverCatalogOptions,
-                        onSelected = { selectedCatalogKey = it },
-                    )
-                    NuvioDropdownChip(
-                        title = "Length",
-                        label = selectedLengthLabel,
-                        selectedKey = selectedLengthKey,
-                        options = DiscoverLengthOptions,
-                        onSelected = { selectedLengthKey = it },
-                    )
-                }
-            }
-
-            item(key = "discover_context") {
-                Text(
-                    text = "YouTube · $selectedCatalogLabel · $selectedLengthLabel",
-                    color = NuvioTextMuted,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium,
-                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 10.dp),
-                )
-            }
-
-            if (discoverItems.isEmpty()) {
-                items(3) {
-                    SkeletonGridRow()
-                }
             } else {
-                val rows = (discoverItems.size + 1) / 2
-                items(count = rows, key = { "disc_row_$it" }) { rowIndex ->
-                    val left = discoverItems[rowIndex * 2]
-                    val right = discoverItems.getOrNull(rowIndex * 2 + 1)
+                item(key = "search_idle_hint") {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 32.dp, vertical = 72.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Icon(
+                            imageVector = VisionIcons.Search,
+                            contentDescription = null,
+                            tint = NuvioTextMuted.copy(alpha = 0.65f),
+                            modifier = Modifier.size(34.dp),
+                        )
+                        Text(
+                            text = "Search videos, channels, or playlists",
+                            color = NuvioTextMuted,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
+                }
+            }
+        } else if (showSuggestions) {
+            if (mergedSuggestions.isNotEmpty()) {
+                items(mergedSuggestions, key = { "sug_${it.text.lowercase()}" }) { suggestion ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            .clickable { submitSearch(suggestion.text) }
+                            .padding(start = 20.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
-                        DiscoverPosterCard(
-                            item = left,
-                            onClick = { openVideo(left) },
+                        Icon(
+                            imageVector = if (suggestion.isRecent) VisionIcons.History else VisionIcons.Search,
+                            contentDescription = null,
+                            tint = NuvioTextMuted,
+                            modifier = Modifier.size(19.dp),
+                        )
+                        Text(
+                            text = suggestion.text,
+                            color = NuvioTextPrimary,
+                            fontSize = 15.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f),
                         )
-                        if (right != null) {
-                            DiscoverPosterCard(
-                                item = right,
-                                onClick = { openVideo(right) },
-                                modifier = Modifier.weight(1f),
+                        IconButton(
+                            onClick = { query = suggestion.text },
+                            modifier = Modifier.size(40.dp),
+                        ) {
+                            Icon(
+                                imageVector = VisionIcons.ArrowUp,
+                                contentDescription = "Insert suggestion",
+                                tint = NuvioTextMuted,
+                                modifier = Modifier
+                                    .size(18.dp)
+                                    .rotate(-45f),
                             )
-                        } else {
-                            Spacer(Modifier.weight(1f))
                         }
+                    }
+                }
+            } else {
+                item(key = "search_current_query_sug") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { submitSearch(query) }
+                            .padding(horizontal = 20.dp, vertical = 14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        Icon(
+                            imageVector = VisionIcons.Search,
+                            contentDescription = null,
+                            tint = NuvioTextMuted,
+                            modifier = Modifier.size(19.dp),
+                        )
+                        Text(
+                            text = "Search \"${query.trim()}\"",
+                            color = NuvioTextPrimary,
+                            fontSize = 15.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
             }
         } else {
-            val normalized = query.trim()
-            val waiting = lastRequestedQuery != normalized
+            val normalized = submittedQuery?.trim().orEmpty()
+            val waiting = normalized.isNotBlank() &&
+                (lastRequestedQuery != normalized || lastRequestedFilter != selectedFilter)
             when {
+                normalized.isBlank() -> {
+                    item(key = "search_unsubmitted_hint") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { submitSearch(query) }
+                                .padding(horizontal = 20.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
+                            Icon(
+                                imageVector = VisionIcons.Search,
+                                contentDescription = null,
+                                tint = NuvioTextMuted,
+                                modifier = Modifier.size(19.dp),
+                            )
+                            Text(
+                                text = "Search \"${query.trim()}\"",
+                                color = NuvioTextPrimary,
+                                fontSize = 15.5.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+
                 waiting || (isSearching && results.isEmpty()) -> {
                     items(3) { SkeletonListRow() }
                 }
 
                 results.isEmpty() -> {
                     item(key = "search_empty") {
+                        val emptyTitle = if (selectedFilter == SearchFilter.ALL) {
+                            "No results found"
+                        } else {
+                            "No ${selectedFilter.label.lowercase()} found"
+                        }
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -481,13 +651,13 @@ fun SearchScreen(
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             Text(
-                                text = "No results found",
+                                text = emptyTitle,
                                 color = NuvioTextPrimary,
                                 fontSize = 17.sp,
                                 fontWeight = FontWeight.SemiBold,
                             )
                             Text(
-                                text = "Try another song, artist, or keyword.",
+                                text = "Try another keyword or filter.",
                                 color = NuvioTextMuted,
                                 fontSize = 14.sp,
                             )
@@ -496,110 +666,133 @@ fun SearchScreen(
                 }
 
                 else -> {
-                    items(results, key = { it.id }) { item ->
-                        VideoFeedCard(
-                            item = item,
-                            onClick = { openVideo(item) },
-                            onChannelClick = {
-                                focusManager.clearFocus()
-                                keyboardController?.hide()
-                                onOpenChannel(
-                                    ChannelNavRequest(
-                                        name = item.author,
-                                        url = item.uploaderUrl,
-                                        avatar = item.uploaderAvatar,
-                                    )
+                    items(results, key = { it.key }) { result ->
+                        when (result) {
+                            is SearchResultItem.Video -> {
+                                val item = result.video
+                                VideoFeedCard(
+                                    item = item,
+                                    onClick = { openVideo(item) },
+                                    onChannelClick = {
+                                        focusManager.clearFocus()
+                                        keyboardController?.hide()
+                                        onOpenChannel(
+                                            ChannelNavRequest(
+                                                name = item.author,
+                                                url = item.uploaderUrl,
+                                                avatar = item.uploaderAvatar,
+                                            )
+                                        )
+                                    },
+                                    onMoreClick = { onMoreClick(item) },
                                 )
-                            },
-                            onMoreClick = { onMoreClick(item) },
-                        )
+                            }
+
+                            is SearchResultItem.Channel -> {
+                                SearchChannelRow(
+                                    channel = result,
+                                    onClick = {
+                                        focusManager.clearFocus()
+                                        keyboardController?.hide()
+                                        onOpenChannel(
+                                            ChannelNavRequest(
+                                                name = result.name,
+                                                url = result.url,
+                                                avatar = result.avatar,
+                                            )
+                                        )
+                                    },
+                                )
+                            }
+
+                            is SearchResultItem.Playlist -> {
+                                SearchPlaylistRow(
+                                    result = result,
+                                    onClick = {
+                                        focusManager.clearFocus()
+                                        keyboardController?.hide()
+                                        activePlaylist = result.playlist
+                                    },
+                                )
+                            }
+                        }
+                    }
+
+                    if (isLoadingMore) {
+                        item(key = "search_loading_more") {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 20.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                CircularProgressIndicator(
+                                    color = palette.accent,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            }
+                        }
                     }
                 }
             }
         }
         }
     }
-}
 
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun NuvioDropdownChip(
-    title: String,
-    label: String,
-    selectedKey: String,
-    options: List<Pair<String, String>>,
-    onSelected: (String) -> Unit,
-) {
-    var open by remember { mutableStateOf(false) }
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val scope = rememberCoroutineScope()
-
-    Row(
-        modifier = Modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(NuvioSurfaceCard)
-            .clickable { open = true }
-            .padding(horizontal = 12.dp, vertical = 9.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = label,
-            color = NuvioTextPrimary,
-            fontSize = 14.sp,
-            fontWeight = FontWeight.Medium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Icon(
-            imageVector = VisionIcons.ChevronDown,
-            contentDescription = null,
-            tint = NuvioTextMuted,
-            modifier = Modifier.size(18.dp),
-        )
-    }
-
-    if (open) {
-        val palette = MaterialTheme.nuvioPalette
+    // Remote playlist preview sheet matching ChannelScreen's playlist viewer.
+    activePlaylist?.let { pl ->
         NuvioFloatingBottomSheet(
-            onDismissRequest = { open = false },
-            sheetState = sheetState,
+            onDismissRequest = { activePlaylist = null },
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 6.dp, bottom = 14.dp),
+                    .heightIn(max = 460.dp)
+                    .padding(top = 6.dp, bottom = 12.dp),
             ) {
                 Text(
-                    text = title,
+                    text = pl.name,
                     style = MaterialTheme.typography.titleLarge,
                     color = palette.textPrimary,
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
                 )
-                LazyColumn(modifier = Modifier.heightIn(max = 360.dp)) {
-                    items(options, key = { it.first }) { (key, optLabel) ->
-                        val active = key == selectedKey
-                        NuvioSheetActionRow(
-                            title = optLabel,
-                            selected = active,
-                            onClick = {
-                                onSelected(key)
-                                scope.launch {
-                                    sheetState.hide()
-                                    open = false
-                                }
-                            },
-                            trailingContent = if (active) {
-                                {
-                                    Icon(
-                                        VisionIcons.Check,
-                                        contentDescription = null,
-                                        tint = palette.accent,
-                                        modifier = Modifier.size(20.dp),
-                                    )
-                                }
-                            } else null,
+                if (isLoadingPlaylist) {
+                    Box(
+                        modifier = Modifier.fillMaxWidth().height(160.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CircularProgressIndicator(
+                            color = palette.accent,
+                            strokeWidth = 2.5.dp,
+                            modifier = Modifier.size(26.dp),
                         )
+                    }
+                } else if (playlistVideos.isEmpty()) {
+                    Box(
+                        modifier = Modifier.fillMaxWidth().height(120.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            "No videos found in playlist",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = palette.textMuted,
+                        )
+                    }
+                } else {
+                    LazyColumn {
+                        items(playlistVideos, key = { it.id }) { vid ->
+                            VideoListRow(
+                                item = vid,
+                                onClick = {
+                                    activePlaylist = null
+                                    openVideo(vid)
+                                },
+                            )
+                        }
                     }
                 }
             }
@@ -608,100 +801,175 @@ private fun NuvioDropdownChip(
 }
 
 @Composable
-private fun DiscoverPosterCard(
-    item: VideoItem,
+private fun SearchChannelRow(
+    channel: SearchResultItem.Channel,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier,
 ) {
-    Column(
-        modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick),
+    val palette = MaterialTheme.nuvioPalette
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(16f / 9f)
-                .clip(RoundedCornerShape(12.dp))
-                .background(NuvioSurfaceCard),
+                .size(56.dp)
+                .clip(CircleShape)
+                .background(palette.surfaceCard)
+                .border(0.5.dp, palette.borderStrong, CircleShape),
+            contentAlignment = Alignment.Center,
         ) {
-            val preferredUrl = remember(item.id, item.thumbnail) {
-                if (item.id.length == 11 && item.thumbnail.contains("ytimg.com")) {
-                    "https://i.ytimg.com/vi/${item.id}/maxresdefault.jpg"
-                } else {
-                    item.thumbnail
-                }
-            }
-            var thumbUrl by remember(preferredUrl, item.thumbnail) { mutableStateOf(preferredUrl) }
-            AsyncImage(
-                model = thumbUrl,
-                contentDescription = item.title,
-                contentScale = ContentScale.Crop,
-                onError = { if (thumbUrl != item.thumbnail) thumbUrl = item.thumbnail },
-                modifier = Modifier.fillMaxSize(),
-            )
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(6.dp)
-                    .clip(RoundedCornerShape(6.dp))
-                    .background(Color(0xCC000000))
-                    .padding(horizontal = 5.dp, vertical = 2.dp),
-            ) {
+            if (channel.avatar.isNotBlank()) {
+                AsyncImage(
+                    model = channel.avatar,
+                    contentDescription = channel.name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
                 Text(
-                    text = formatDuration(item.durationSec),
-                    color = Color.White,
-                    fontSize = 10.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    text = channel.name.take(1).uppercase(),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = palette.textPrimary,
                 )
             }
         }
-        Spacer(Modifier.height(6.dp))
-        Text(
-            text = item.title,
-            color = NuvioTextPrimary,
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Medium,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            lineHeight = 17.sp,
-        )
-        Text(
-            text = item.author,
-            color = NuvioTextMuted,
-            fontSize = 11.5.sp,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Text(
+                    text = channel.name,
+                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+                    color = palette.textPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (channel.verified) {
+                    Box(
+                        modifier = Modifier
+                            .size(15.dp)
+                            .clip(CircleShape)
+                            .background(palette.accent),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = VisionIcons.Check,
+                            contentDescription = "Verified",
+                            tint = palette.onAccent,
+                            modifier = Modifier.size(10.dp),
+                        )
+                    }
+                }
+            }
+            val meta = listOfNotNull(
+                "Channel",
+                formatSubscribers(channel.subscriberCount).takeIf { it.isNotBlank() },
+                if (channel.streamCount > 0L) "${channel.streamCount} videos" else null,
+            ).joinToString(" · ")
+            Text(
+                text = meta,
+                style = MaterialTheme.typography.bodySmall,
+                color = palette.textMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (channel.description.isNotBlank()) {
+                Text(
+                    text = channel.description.trim(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
     }
 }
 
 @Composable
-private fun SkeletonGridRow() {
+private fun SearchPlaylistRow(
+    result: SearchResultItem.Playlist,
+    onClick: () -> Unit,
+) {
+    val palette = MaterialTheme.nuvioPalette
+    val playlist = result.playlist
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 6.dp),
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 9.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        repeat(2) {
-            Column(modifier = Modifier.weight(1f)) {
-                Box(
-                    Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(16f / 9f)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(NuvioSurfaceCard),
-                )
-                Spacer(Modifier.height(6.dp))
-                Box(
-                    Modifier
-                        .fillMaxWidth(0.85f)
-                        .height(12.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(NuvioSurfaceCard),
+        Box(
+            modifier = Modifier
+                .width(136.dp)
+                .aspectRatio(16f / 9f)
+                .clip(RoundedCornerShape(10.dp))
+                .background(palette.surfaceCard),
+        ) {
+            if (playlist.thumbnail.isNotBlank()) {
+                AsyncImage(
+                    model = playlist.thumbnail,
+                    contentDescription = playlist.name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
                 )
             }
+            if (playlist.streamCount > 0L) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(5.dp)
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(Color.Black.copy(alpha = 0.82f))
+                        .padding(horizontal = 5.dp, vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp),
+                ) {
+                    Icon(
+                        imageVector = VisionIcons.Playlist,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(11.dp),
+                    )
+                    Text(
+                        text = "${playlist.streamCount}",
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp),
+                        color = Color.White,
+                    )
+                }
+            }
+        }
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(
+                text = playlist.name,
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold, lineHeight = 18.sp),
+                color = palette.textPrimary,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            val subtitle = listOfNotNull(
+                "Playlist",
+                result.uploaderName.takeIf { it.isNotBlank() },
+                if (playlist.streamCount > 0L) "${playlist.streamCount} videos" else null,
+            ).joinToString(" · ")
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = palette.textMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
         }
     }
 }

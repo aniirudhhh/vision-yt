@@ -65,6 +65,7 @@ import com.nuvioyt.app.data.AppSettingsStore
 import com.nuvioyt.app.data.AppUpdater
 import com.nuvioyt.app.data.AutoplayMode
 import com.nuvioyt.app.data.AutoplaySound
+import com.nuvioyt.app.data.HomeTabs
 import com.nuvioyt.app.data.TasteStore
 import com.nuvioyt.app.data.UpdateState
 import com.nuvioyt.app.data.YouTubeCookieStore
@@ -99,7 +100,7 @@ private val QualityChoices = listOf(
     360 to "360p",
 )
 
-private val HomeTabChoices = listOf("For You", "Bhojpuri", "90s Jhankar", "Arijit & Hindi", "Trending")
+private val HomeTabChoices = HomeTabs.ALL
 private val SpeedChoices = listOf(0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f)
 private val SeekStepChoices = listOf(5, 10, 15, 30)
 private val HideDelayChoices = listOf(2500L to "2.5s", 3500L to "3.5s", 5000L to "5s")
@@ -565,7 +566,12 @@ private fun HomeFeedSubPage(
                             NuvioChip(
                                 label = tab,
                                 selected = settings.defaultHomeTab == tab,
-                                onClick = { AppSettingsStore.update { it.copy(defaultHomeTab = tab) } },
+                                onClick = {
+                                    if (settings.defaultHomeTab != tab) {
+                                        AppSettingsStore.update { it.copy(defaultHomeTab = tab) }
+                                        onFeedSourceChanged()
+                                    }
+                                },
                             )
                         }
                     }

@@ -39,6 +39,41 @@ data class ChannelNavRequest(
     val avatar: String = "",
 )
 
+enum class SearchFilter(val label: String, val contentFilter: String) {
+    ALL("All", "all"),
+    VIDEOS("Videos", "videos"),
+    CHANNELS("Channels", "channels"),
+    PLAYLISTS("Playlists", "playlists"),
+}
+
+sealed interface SearchResultItem {
+    val key: String
+
+    data class Video(val video: VideoItem) : SearchResultItem {
+        override val key: String = "video:${video.id}"
+    }
+
+    data class Channel(
+        val url: String,
+        val name: String,
+        val avatar: String = "",
+        val description: String = "",
+        val subscriberCount: Long = -1L,
+        val streamCount: Long = -1L,
+        val verified: Boolean = false,
+    ) : SearchResultItem {
+        override val key: String = "channel:$url"
+    }
+
+    data class Playlist(
+        val playlist: ChannelPlaylistItem,
+        val uploaderName: String = "",
+        val uploaderVerified: Boolean = false,
+    ) : SearchResultItem {
+        override val key: String = "playlist:${playlist.url}"
+    }
+}
+
 data class DashSegmentInfo(
     val url: String,
     val itag: Int,

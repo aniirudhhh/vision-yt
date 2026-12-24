@@ -511,6 +511,10 @@ class PlayerHost(
             io.sentry.Sentry.withScope { scope ->
                 scope.setTag("player_error", tag)
                 scope.setTag("source_client", sourceClient?.ifBlank { "unknown" } ?: "unknown")
+                if (YouTubeEngine.isBotBlockError(throwable)) {
+                    scope.setTag("youtube_access_error", "login_required")
+                    scope.setExtra("youtube_verification_required", "true")
+                }
                 scope.setExtra("video_id", videoId)
                 if (qualitiesCount != null) scope.setExtra("qualities_count", qualitiesCount.toString())
                 extraInfo.forEach { (k, v) -> scope.setExtra(k, v) }
@@ -1349,7 +1353,7 @@ class PlayerHost(
                         throwable = err,
                         extraInfo = mapOf("title" to item.title.take(80)),
                     )
-                    errorMsg = err.message ?: "Failed to load video"
+                    errorMsg = YouTubeEngine.playbackErrorMessage(err)
                 }
         }
     }

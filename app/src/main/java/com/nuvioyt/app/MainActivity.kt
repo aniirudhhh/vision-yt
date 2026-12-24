@@ -23,6 +23,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -47,6 +48,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -63,6 +65,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -88,7 +92,11 @@ import com.nuvioyt.app.ui.components.UpdateBottomSheet
 import com.nuvioyt.app.ui.components.VideoOptionsSheet
 import com.nuvioyt.app.ui.components.VideoOptionsOrigin
 import com.nuvioyt.app.ui.components.VisionIcons
+import com.nuvioyt.app.ui.nuvio.components.LocalHazeState
+import com.nuvioyt.app.ui.nuvio.components.LocalSheetOverlayHost
 import com.nuvioyt.app.ui.nuvio.components.NuvioFloatingBottomSheet
+import com.nuvioyt.app.ui.nuvio.components.NuvioSheetOverlayHost
+import com.nuvioyt.app.ui.nuvio.components.NuvioSheetOverlayLayer
 import com.nuvioyt.app.ui.nuvio.components.NuvioSheetActionRow
 import com.nuvioyt.app.ui.nuvio.components.NuvioSheetDivider
 import com.nuvioyt.app.ui.nuvio.jelly.FloatingNavigationBar
@@ -124,6 +132,11 @@ class MainActivity : ComponentActivity() {
                 NuvioYTAppRoot(isInPip = isInPipState)
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        NetworkMonitor.refresh()
     }
 
     override fun onUserLeaveHint() {
@@ -191,6 +204,8 @@ private fun NuvioYTAppRoot(isInPip: Boolean) {
     val playerExpandState = remember { mutableFloatStateOf(0f) }
 
     val hazeState = remember { HazeState() }
+    val sheetHazeState = remember { HazeState() }
+    val sheetOverlayHost = remember { NuvioSheetOverlayHost() }
     val navBarScrollState = rememberNuvioNavBarScrollState()
     val scope = rememberCoroutineScope()
     val partyState by PartyRepository.state.collectAsState()
@@ -225,10 +240,14 @@ private fun NuvioYTAppRoot(isInPip: Boolean) {
         playerExpandState.floatValue = 0f
     }
 
-    fun loadFeeds(isRefresh: Boolean = false) {
-        isLoadingFeeds = true
+    fun loadFeeds(isRefresh: Boolean = false, keepVisibleContent: Boolean = false) {
+        if (!keepVisibleContent) isLoadingFeeds = true
+        val activeTab = AppSettingsStore.current.defaultHomeTab
         scope.launch {
-            feeds = TasteStore.loadFeeds(isRefresh = isRefresh)
+            val fresh = TasteStore.loadFeeds(isRefresh = isRefresh, tab = activeTab)
+            if (fresh.forYou.isNotEmpty() || feeds?.forYou.isNullOrEmpty()) {
+                feeds = fresh
+            }
             isLoadingFeeds = false
         }
     }
@@ -246,7 +265,14 @@ private fun NuvioYTAppRoot(isInPip: Boolean) {
 
     LaunchedEffect(Unit) {
         TasteStore.awaitInitialized()
-        loadFeeds()
+        val cached = TasteStore.loadCachedFeed(AppSettingsStore.current.defaultHomeTab)
+        if (cached != null) {
+            feeds = cached
+            isLoadingFeeds = false
+            loadFeeds(isRefresh = false, keepVisibleContent = true)
+        } else {
+            loadFeeds(isRefresh = false)
+        }
         if (!playerHost.hasActiveVideo) {
             TasteStore.profile.continueWatching?.let { item ->
                 playerHost.openVideo(item, startMinimized = true, startPaused = true)
@@ -303,8 +329,18 @@ private fun NuvioYTAppRoot(isInPip: Boolean) {
     }
 
     val showNavbar = !isInPip && !showSettings && !showYouTubeLogin && activeChannel == null && activePlaylistId == null && !isPlayerExpanded
+    val hasOverlayOpen = showSettings || showYouTubeLogin || activeChannel != null || activePlaylistId != null || isPlayerExpanded
 
+    CompositionLocalProvider(
+        LocalHazeState provides hazeState,
+        LocalSheetOverlayHost provides sheetOverlayHost,
+    ) {
     Box(modifier = Modifier.fillMaxSize().background(palette.background)) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .hazeSource(state = sheetHazeState),
+        ) {
         if (!isInPip) {
             Box(
                 modifier = Modifier
@@ -312,9 +348,13 @@ private fun NuvioYTAppRoot(isInPip: Boolean) {
                     .nestedScroll(navBarScrollState.nestedScrollConnection)
                     .hazeSource(state = hazeState),
             ) {
-                // Keep each visited tab alive in-place (zero GPU overdraw when hidden) so switching
-                // tabs never refreshes Home, resets Hero art, drops scroll position, or loses Search/Subs state!
-                Box(modifier = Modifier.fillMaxSize()) {
+                // Keep each visited tab alive in-place (zero GPU overdraw and zero touch bleed when hidden)
+                // so switching tabs never refreshes Home, resets Hero art, or drops scroll/search state.
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(if (hasOverlayOpen) Modifier.blockAllPointers() else Modifier),
+                ) {
                     if (0 in visitedTabs) {
                         val isActive = activeTab == 0
                         Box(
@@ -322,7 +362,10 @@ private fun NuvioYTAppRoot(isInPip: Boolean) {
                                 .fillMaxSize()
                                 .zIndex(if (isActive) 1f else 0f)
                                 .drawWithContent { if (isActive) drawContent() }
-                                .then(if (!isActive) Modifier.clearAndSetSemantics {} else Modifier),
+                                .then(
+                                    if (!isActive) Modifier.clearAndSetSemantics {}.blockAllPointers()
+                                    else Modifier.consumeUnhandledTaps()
+                                ),
                         ) {
                             HomeScreen(
                                 feeds = feeds,
@@ -461,7 +504,10 @@ private fun NuvioYTAppRoot(isInPip: Boolean) {
                                 .fillMaxSize()
                                 .zIndex(if (isActive) 1f else 0f)
                                 .drawWithContent { if (isActive) drawContent() }
-                                .then(if (!isActive) Modifier.clearAndSetSemantics {} else Modifier),
+                                .then(
+                                    if (!isActive) Modifier.clearAndSetSemantics {}.blockAllPointers()
+                                    else Modifier.consumeUnhandledTaps()
+                                ),
                         ) {
                             SearchScreen(
                                 feeds = feeds,
@@ -478,7 +524,10 @@ private fun NuvioYTAppRoot(isInPip: Boolean) {
                                 .fillMaxSize()
                                 .zIndex(if (isActive) 1f else 0f)
                                 .drawWithContent { if (isActive) drawContent() }
-                                .then(if (!isActive) Modifier.clearAndSetSemantics {} else Modifier),
+                                .then(
+                                    if (!isActive) Modifier.clearAndSetSemantics {}.blockAllPointers()
+                                    else Modifier.consumeUnhandledTaps()
+                                ),
                         ) {
                             SubscriptionsScreen(
                                 refreshToken = subscriptionsVersion,
@@ -496,7 +545,10 @@ private fun NuvioYTAppRoot(isInPip: Boolean) {
                                 .fillMaxSize()
                                 .zIndex(if (isActive) 1f else 0f)
                                 .drawWithContent { if (isActive) drawContent() }
-                                .then(if (!isActive) Modifier.clearAndSetSemantics {} else Modifier),
+                                .then(
+                                    if (!isActive) Modifier.clearAndSetSemantics {}.blockAllPointers()
+                                    else Modifier.consumeUnhandledTaps()
+                                ),
                         ) {
                             LibraryScreen(
                                 refreshToken = libraryRefreshToken,
@@ -815,6 +867,14 @@ private fun NuvioYTAppRoot(isInPip: Boolean) {
 
             UpdateBottomSheet()
         }
+        } // end sheetHazeState hazeSource layer
+
+        if (!isInPip) {
+            NuvioSheetOverlayLayer(
+                host = sheetOverlayHost,
+                hazeState = sheetHazeState,
+            )
+        }
 
         if (!isTasteStoreInitialized) {
             Box(
@@ -832,4 +892,23 @@ private fun NuvioYTAppRoot(isInPip: Boolean) {
             }
         }
     }
+    }
 }
+
+private fun Modifier.blockAllPointers(): Modifier =
+    pointerInput(Unit) {
+        awaitPointerEventScope {
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                event.changes.forEach { it.consume() }
+            }
+        }
+    }
+
+@Composable
+private fun Modifier.consumeUnhandledTaps(): Modifier =
+    clickable(
+        interactionSource = remember { MutableInteractionSource() },
+        indication = null,
+        onClick = {},
+    )

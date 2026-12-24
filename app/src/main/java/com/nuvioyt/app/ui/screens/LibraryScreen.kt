@@ -5,7 +5,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,7 +20,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -47,6 +45,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -65,8 +64,9 @@ import com.nuvioyt.app.ui.components.VideoFeedCard
 import com.nuvioyt.app.ui.components.VideoListRow
 import com.nuvioyt.app.ui.components.VideoOptionsOrigin
 import com.nuvioyt.app.ui.components.VisionIcons
-import com.nuvioyt.app.ui.nuvio.components.NuvioChip
 import com.nuvioyt.app.ui.nuvio.components.NuvioFloatingBottomSheet
+import com.nuvioyt.app.ui.nuvio.components.NuvioSheetActionRow
+import com.nuvioyt.app.ui.nuvio.components.NuvioSheetDivider
 import com.nuvioyt.app.ui.nuvio.theme.NuvioRadius
 import com.nuvioyt.app.ui.nuvio.theme.nuvioPalette
 
@@ -90,7 +90,11 @@ fun LibraryScreen(
     val activeDownloadsMap by DownloadStore.active.collectAsState()
     val activeDownloads = remember(activeDownloadsMap) { activeDownloadsMap.values.toList() }
 
-    var tab by remember { mutableIntStateOf(if (openDownloadsToken > 0) 1 else 0) } // 0=History, 1=Downloads, 2=Saved, 3=Liked, 4=Playlists
+    var tab by remember {
+        mutableIntStateOf(if (openDownloadsToken > 0 || !isOnline) 1 else 0)
+    } // 0=History, 1=Downloads, 2=Watch Later, 3=Liked, 4=Playlists
+    var autoSwitchedOffline by remember { mutableStateOf(!isOnline && openDownloadsToken == 0) }
+    var isSectionMenuExpanded by remember { mutableStateOf(false) }
     var openedPlaylistId by remember { mutableStateOf<String?>(null) }
     var showCreatePlaylist by remember { mutableStateOf(false) }
     var newPlaylistName by remember { mutableStateOf("") }
@@ -98,7 +102,21 @@ fun LibraryScreen(
     LaunchedEffect(openDownloadsToken) {
         if (openDownloadsToken > 0) {
             openedPlaylistId = null
+            autoSwitchedOffline = false
             tab = 1
+        }
+    }
+
+    LaunchedEffect(isOnline) {
+        if (!isOnline) {
+            if (tab != 1) {
+                openedPlaylistId = null
+                tab = 1
+                autoSwitchedOffline = true
+            }
+        } else if (autoSwitchedOffline) {
+            tab = 0
+            autoSwitchedOffline = false
         }
     }
 
@@ -163,60 +181,166 @@ fun LibraryScreen(
                     }
                 }
             }
-            when {
-                tab == 0 && profile.history.isNotEmpty() -> {
-                    TextButton(onClick = {
-                        TasteStore.clearHistory()
-                        onCleared()
-                    }) {
-                        Text(
-                            text = "Clear",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = palette.accent,
-                        )
-                    }
-                }
-                tab == 4 && openedPlaylist != null -> {
-                    TextButton(onClick = { openedPlaylistId = null }) {
-                        Text(
-                            text = "All",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = palette.accent,
-                        )
-                    }
-                }
-                tab == 4 -> {
-                    TextButton(onClick = { showCreatePlaylist = true }) {
-                        Text(
-                            text = "New",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = palette.accent,
-                        )
-                    }
-                }
-                tab == 1 && completedDownloads.isNotEmpty() -> {
+            val dlCount = completedDownloads.size + activeDownloads.size
+            data class LibrarySectionOption(
+                val id: Int,
+                val label: String,
+                val subtitle: String,
+                val icon: ImageVector,
+            )
+            val sectionOptions = listOf(
+                LibrarySectionOption(0, "History", "${profile.history.size} watched", VisionIcons.History),
+                LibrarySectionOption(1, "Downloads", "$dlCount saved offline", VisionIcons.Download),
+                LibrarySectionOption(2, "Watch Later", "${profile.saved.size} videos", VisionIcons.Bookmark),
+                LibrarySectionOption(3, "Liked", "${likedVideos.size} videos", VisionIcons.ThumbUp),
+                LibrarySectionOption(4, "Playlists", "${profile.playlists.size} playlists", VisionIcons.Playlist),
+            )
+            val currentSection = sectionOptions.firstOrNull { it.id == tab } ?: sectionOptions.first()
+
+            Surface(
+                onClick = { isSectionMenuExpanded = true },
+                shape = RoundedCornerShape(10.dp),
+                color = palette.surface,
+                contentColor = palette.textPrimary,
+                border = BorderStroke(0.5.dp, palette.borderStrong),
+            ) {
+                Row(
+                    modifier = Modifier.padding(start = 12.dp, end = 8.dp, top = 7.dp, bottom = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
                     Text(
-                        text = DownloadStore.formatBytes(completedDownloads.sumOf { it.totalBytes }),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = palette.textMuted,
+                        text = currentSection.label,
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Medium),
+                        maxLines = 1,
                     )
+                    Icon(
+                        imageVector = VisionIcons.ChevronDown,
+                        contentDescription = "Select Library section",
+                        tint = palette.textMuted,
+                        modifier = Modifier.size(16.dp),
+                    )
+                }
+            }
+
+            if (isSectionMenuExpanded) {
+                NuvioFloatingBottomSheet(
+                    onDismissRequest = { isSectionMenuExpanded = false },
+                    sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 6.dp, bottom = 12.dp),
+                    ) {
+                        Text(
+                            text = "Library",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = palette.textPrimary,
+                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp),
+                        )
+                        sectionOptions.forEachIndexed { index, opt ->
+                            if (index == 3) {
+                                NuvioSheetDivider(modifier = Modifier.padding(vertical = 4.dp))
+                            }
+                            val isSelected = tab == opt.id
+                            NuvioSheetActionRow(
+                                title = opt.label,
+                                subtitle = opt.subtitle,
+                                icon = opt.icon,
+                                selected = isSelected,
+                                onClick = {
+                                    tab = opt.id
+                                    autoSwitchedOffline = false
+                                    if (opt.id != 4) openedPlaylistId = null
+                                    isSectionMenuExpanded = false
+                                },
+                                trailingContent = if (isSelected) {
+                                    {
+                                        Icon(
+                                            imageVector = VisionIcons.Check,
+                                            contentDescription = "Selected",
+                                            tint = palette.accent,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
+                                } else {
+                                    null
+                                },
+                            )
+                        }
+                    }
                 }
             }
         }
 
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            NuvioChip("History ${profile.history.size}", tab == 0, { tab = 0; openedPlaylistId = null }, compact = true)
-            val dlCount = completedDownloads.size + activeDownloads.size
-            NuvioChip("Downloads $dlCount", tab == 1, { tab = 1; openedPlaylistId = null }, compact = true)
-            NuvioChip("Saved ${profile.saved.size}", tab == 2, { tab = 2; openedPlaylistId = null }, compact = true)
-            NuvioChip("Liked ${likedVideos.size}", tab == 3, { tab = 3; openedPlaylistId = null }, compact = true)
-            NuvioChip("Playlists ${profile.playlists.size}", tab == 4, { tab = 4 }, compact = true)
+        val metaText = when (tab) {
+            0 -> if (profile.history.isNotEmpty()) "${profile.history.size} watched" else null
+            1 -> if (completedDownloads.isNotEmpty()) {
+                "${DownloadStore.formatBytes(completedDownloads.sumOf { it.totalBytes })} downloaded"
+            } else null
+            2 -> if (profile.saved.isNotEmpty()) "${profile.saved.size} videos" else null
+            3 -> if (likedVideos.isNotEmpty()) "${likedVideos.size} liked" else null
+            4 -> if (openedPlaylist != null) {
+                "${openedPlaylist.videos.size} videos"
+            } else if (profile.playlists.isNotEmpty()) {
+                "${profile.playlists.size} playlists"
+            } else null
+            else -> null
+        }
+        val showAction = (tab == 0 && profile.history.isNotEmpty()) || tab == 4
+        if (metaText != null || showAction) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 12.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = metaText.orEmpty(),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = palette.textMuted,
+                )
+                when {
+                    tab == 0 && profile.history.isNotEmpty() -> {
+                        Text(
+                            text = "Clear",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = palette.accent,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable {
+                                    TasteStore.clearHistory()
+                                    onCleared()
+                                }
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                        )
+                    }
+                    tab == 4 && openedPlaylist != null -> {
+                        Text(
+                            text = "All playlists",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = palette.accent,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { openedPlaylistId = null }
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                        )
+                    }
+                    tab == 4 -> {
+                        Text(
+                            text = "+ New",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = palette.accent,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { showCreatePlaylist = true }
+                                .padding(horizontal = 8.dp, vertical = 4.dp),
+                        )
+                    }
+                }
+            }
         }
 
         Box(modifier = Modifier.fillMaxSize()) {
@@ -370,7 +494,7 @@ fun LibraryScreen(
                     Text(
                         text = when (tab) {
                             0 -> "No watch history yet"
-                            2 -> "No saved videos yet"
+                            2 -> "No videos in Watch Later yet"
                             else -> "No liked videos yet"
                         },
                         style = MaterialTheme.typography.bodyMedium,

@@ -49,7 +49,13 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import com.nuvioyt.app.ui.nuvio.components.LocalHazeState
+import com.nuvioyt.app.ui.nuvio.components.NavbarGlassBase
+import com.nuvioyt.app.ui.nuvio.components.NavbarGlassEdge
+import dev.chrisbanes.haze.HazeTint
+import dev.chrisbanes.haze.hazeEffect
 import com.nuvioyt.app.data.party.PartyChatMessage
 import com.nuvioyt.app.data.party.PartySession
 import com.nuvioyt.app.data.party.PartyUiState
@@ -112,11 +118,25 @@ fun WatchPartyLandscapePanel(
     modifier: Modifier = Modifier,
 ) {
     val palette = MaterialTheme.nuvioPalette
+    val hazeState = LocalHazeState.current
+    val sideShape = RoundedCornerShape(topStart = 22.dp, bottomStart = 22.dp)
     Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(topStart = 22.dp, bottomStart = 22.dp),
-        color = palette.surfaceSheet,
-        border = BorderStroke(1.dp, palette.borderSubtle),
+        modifier = modifier
+            .then(
+                if (hazeState != null) {
+                    Modifier.hazeEffect(state = hazeState) {
+                        blurRadius = 24.dp
+                        backgroundColor = NavbarGlassBase
+                        tints = listOf(HazeTint(Color.Transparent))
+                        noiseFactor = 0f
+                    }
+                } else {
+                    Modifier
+                }
+            ),
+        shape = sideShape,
+        color = NavbarGlassBase.copy(alpha = if (hazeState != null) 0.55f else 0.82f),
+        border = BorderStroke(0.75.dp, NavbarGlassEdge),
     ) {
         WatchPartyContent(
             state = state,

@@ -10,6 +10,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -56,22 +57,19 @@ data class TasteProfile(
 )
 
 /**
- * Local zero-cookie taste engine & watch history store persisted to filesDir/taste.json.
- * Default vibes: Bhojpuri (Pawan Singh, Khesari Lal, Raushan Rohi),
- * 90s Jhankar (Kumar Sanu, Alka Yagnik, Udit Narayan), and Arijit & Hindi.
+ * Local zero-cookie taste engine, watch history, and fast Home feed cache persisted on-device.
+ * Default discovery is universal (no hardcoded regional or personal tastes).
  */
 object TasteStore {
-    const val QUERY_BHOJPURI = "pawan singh khesari lal raushan rohi bhojpuri song"
-    const val QUERY_JHANKAR = "kumar sanu 90s jhankar"
-    const val QUERY_ARIJIT = "arijit singh hindi song official video"
-    const val QUERY_TRENDING = "official music video"
+    private const val HOME_CACHE_FILE = "home_cache.json"
+    private const val QUERY_TRENDING = "trending popular official video"
+    private const val QUERY_MUSIC = "official music video"
+    private const val QUERY_GAMING = "gaming highlights"
+    private const val QUERY_PODCASTS = "podcast episode highlights"
+    private const val QUERY_TECH = "technology review explained"
 
     private val SPAM_RE = Regex(
         """\b(mashup|jukebox|non[- ]?stop|playlist|compilation|full album|reels?\s*songs?|instagram.*songs?|all viral|\d+\s*hours?)\b""",
-        RegexOption.IGNORE_CASE
-    )
-    private val OFF_TOPIC_RE = Regex(
-        """\b(stand[- ]?up|comedy|podcast|interview|trailer|news|gameplay|gaming|vlog|unboxing|full movie|roast|reaction|prank)\b""",
         RegexOption.IGNORE_CASE
     )
 
@@ -82,6 +80,7 @@ object TasteStore {
     @Volatile
     private var pendingPersistence: Job? = null
     private var file: File? = null
+    private var homeCacheFile: File? = null
 
     private val _profileFlow = MutableStateFlow(TasteProfile())
     val profileFlow: StateFlow<TasteProfile> = _profileFlow.asStateFlow()
@@ -95,6 +94,7 @@ object TasteStore {
     fun init(context: Context) {
         val f = File(context.filesDir, "taste.json")
         file = f
+        homeCacheFile = File(context.filesDir, HOME_CACHE_FILE)
         _isInitialized.value = false
         persistenceScope.launch {
             try {
@@ -479,64 +479,108 @@ object TasteStore {
         return added
     }
 
-    private fun clean(list: List<VideoItem>): List<VideoItem> {
+    private fun clean(
+        list: List<VideoItem>,
+        skipShorts: Boolean = AppSettingsStore.current.skipShortsInFeed,
+    ): List<VideoItem> = cleanCandidates(
+        list = list,
+        notInterestedIds = profile.notInterestedIds.toSet(),
+        blockedChannels = profile.blockedChannels.map { it.lowercase() }.toSet(),
+        skipShorts = skipShorts,
+    )
+
+    internal fun cleanCandidates(
+        list: List<VideoItem>,
+        notInterestedIds: Set<String> = emptySet(),
+        blockedChannels: Set<String> = emptySet(),
+        skipShorts: Boolean = true,
+    ): List<VideoItem> {
         val seen = mutableSetOf<String>()
-        val notInt = profile.notInterestedIds.toSet()
-        val blocked = profile.blockedChannels.map { it.lowercase() }.toSet()
         return list.filter { item ->
             val norm = item.title.lowercase().replace(Regex("[^a-z0-9]"), "")
             !item.isLive &&
-                item.id !in notInt &&
-                (item.author.isBlank() || item.author.lowercase() !in blocked) &&
-                item.durationSec in 1..900 &&
+                item.id !in notInterestedIds &&
+                (item.author.isBlank() || item.author.lowercase() !in blockedChannels) &&
+                (!skipShorts || item.durationSec <= 0L || item.durationSec > 60L) &&
                 !SPAM_RE.containsMatchIn(item.title) &&
-                !OFF_TOPIC_RE.containsMatchIn(item.title) &&
                 (norm.length < 6 || seen.add(norm))
         }
     }
 
-    private data class FeedFetchResult(
-        val ytHome: List<VideoItem>,
-        val bhojpuri: List<VideoItem>,
-        val jhankar: List<VideoItem>,
-        val arijit: List<VideoItem>,
-        val trending: List<VideoItem>,
-        val personal: List<VideoItem>,
-    )
-
+    @Serializable
     data class FeedData(
-        val forYou: List<VideoItem>,
-        val bhojpuri: List<VideoItem>,
-        val jhankar: List<VideoItem>,
-        val arijit: List<VideoItem>,
-        val trending: List<VideoItem>,
+        val forYou: List<VideoItem> = emptyList(),
+        val activeTab: String = HomeTabs.FOR_YOU,
         val fromYouTubeAccount: Boolean = false,
+        val cachedAtMs: Long = 0L,
     )
 
     private val INFINITE_FALLBACK_QUERIES = listOf(
-        "hindi romantic hits official video",
-        "bhojpuri hit song 2025 official",
-        "90s bollywood superhit songs",
-        "alka yagnik udit narayan hit songs",
-        "arijit singh new songs official",
-        "kumar sanu romantic songs 90s",
-        "pawan singh new song official",
-        "khesari lal yadav hit song",
-        "sonu nigam evergreen hits",
-        "raushan rohi new song",
-        "indian pop music official video",
-        "bollywood dance songs official",
+        "music official video",
+        "technology review explained",
+        "science documentary",
+        "movie trailer official",
+        "gaming highlights",
+        "travel cinematic 4k",
+        "podcast episode highlights",
+        "sports highlights",
     )
 
-    /** Fetches the next infinite-scroll page for Home (YouTube continuation first, then discovery). */
-    suspend fun loadMoreHomeVideos(existingIds: Set<String>, pageIndex: Int): List<VideoItem> =
+    private val CATEGORY_MORE_QUERIES = mapOf(
+        HomeTabs.TRENDING to listOf("trending popular official video", "viral video today", "most viewed this week"),
+        HomeTabs.MUSIC to listOf("official music video", "new pop songs official", "acoustic live session"),
+        HomeTabs.GAMING to listOf("gaming highlights", "new game gameplay trailer", "esports highlights"),
+        HomeTabs.PODCASTS to listOf("podcast episode highlights", "science podcast interview", "tech podcast discussion"),
+        HomeTabs.TECH to listOf("technology review explained", "gadget teardown review", "programming engineering explained"),
+    )
+
+    suspend fun loadCachedFeed(tab: String = AppSettingsStore.current.defaultHomeTab): FeedData? =
         withContext(Dispatchers.IO) {
+            val target = homeCacheFile ?: return@withContext null
+            val normalizedTab = HomeTabs.normalize(tab)
+            runCatching {
+                if (!target.exists()) return@runCatching null
+                val cached = json.decodeFromString<FeedData>(target.readText())
+                if (cached.forYou.isNotEmpty() && HomeTabs.normalize(cached.activeTab) == normalizedTab) {
+                    cached
+                } else {
+                    null
+                }
+            }.getOrNull()
+        }
+
+    private fun saveCachedFeed(data: FeedData) {
+        if (data.forYou.isEmpty()) return
+        val target = homeCacheFile ?: return
+        persistenceScope.launch {
+            runCatching {
+                val tmp = File(target.parentFile, "${target.name}.tmp")
+                tmp.writeText(json.encodeToString(data))
+                if (target.exists() && !tmp.renameTo(target)) {
+                    target.writeText(tmp.readText())
+                    tmp.delete()
+                } else if (!target.exists()) {
+                    tmp.renameTo(target)
+                }
+            }.onFailure { err ->
+                Log.w("TasteStore", "Could not persist Home feed cache", err)
+            }
+        }
+    }
+
+    /** Fetches the next infinite-scroll page for the active Home tab. */
+    suspend fun loadMoreHomeVideos(
+        existingIds: Set<String>,
+        pageIndex: Int,
+        tab: String = AppSettingsStore.current.defaultHomeTab,
+    ): List<VideoItem> = withContext(Dispatchers.IO) {
+        val normalizedTab = HomeTabs.normalize(tab)
+        if (normalizedTab == HomeTabs.FOR_YOU) {
             val useAccountFeed = YouTubeCookieStore.isConnected.value && AppSettingsStore.current.useCookieFeed
             if (useAccountFeed) {
                 val ytMore = InnerTubeFeedClient.loadMoreHomeFeed(existingIds)
                 if (ytMore.isNotEmpty()) return@withContext ytMore
             }
-            // Local zero-login discovery powered by LocalTasteEngine (inspired by FlowNeuroEngine)
             val (queries, updatedServed) = LocalTasteEngine.pickDiscoveryQueries(
                 profile = profile,
                 count = 1,
@@ -550,117 +594,107 @@ object TasteStore {
             val ranked = LocalTasteEngine.rankCandidates(raw, profile)
             profile = LocalTasteEngine.recordImpressions(profile, ranked.take(12).map { it.id })
             save()
-            ranked
+            return@withContext ranked
         }
 
-    suspend fun loadFeeds(isRefresh: Boolean = false): FeedData = withContext(Dispatchers.IO) {
+        val pool = CATEGORY_MORE_QUERIES[normalizedTab] ?: INFINITE_FALLBACK_QUERIES
+        val seedQuery = pool[(pageIndex + 1) % pool.size]
+        clean(YouTubeEngine.searchVideos(seedQuery)).filterNot { it.id in existingIds }
+    }
+
+    private suspend fun fetchCategoryTab(tab: String): List<VideoItem> = when (tab) {
+        HomeTabs.TRENDING -> clean(YouTubeEngine.searchVideos(QUERY_TRENDING))
+        HomeTabs.MUSIC -> clean(YouTubeEngine.searchVideos(QUERY_MUSIC))
+        HomeTabs.GAMING -> {
+            val kiosk = clean(YouTubeEngine.loadKioskVideos("trending_gaming"))
+            kiosk.ifEmpty { clean(YouTubeEngine.searchVideos(QUERY_GAMING)) }
+        }
+        HomeTabs.PODCASTS -> {
+            val kiosk = clean(YouTubeEngine.loadKioskVideos("trending_podcasts_episodes"))
+            kiosk.ifEmpty { clean(YouTubeEngine.searchVideos(QUERY_PODCASTS)) }
+        }
+        HomeTabs.TECH -> clean(YouTubeEngine.searchVideos(QUERY_TECH))
+        else -> emptyList()
+    }
+
+    /**
+     * Fast active-tab-only Home loader (1-2 requests instead of 8 parallel searches).
+     * Persists the last non-empty result to `home_cache.json` for instant cold-start rendering.
+     */
+    suspend fun loadFeeds(
+        isRefresh: Boolean = false,
+        tab: String = AppSettingsStore.current.defaultHomeTab,
+    ): FeedData = withContext(Dispatchers.IO) {
+        val normalizedTab = HomeTabs.normalize(tab)
+        val now = System.currentTimeMillis()
+        if (normalizedTab != HomeTabs.FOR_YOU) {
+            val items = fetchCategoryTab(normalizedTab).distinctBy { it.id }
+            return@withContext FeedData(
+                forYou = items,
+                activeTab = normalizedTab,
+                fromYouTubeAccount = false,
+                cachedAtMs = now,
+            ).also(::saveCachedFeed)
+        }
+
         val useAccountFeed = YouTubeCookieStore.isConnected.value && AppSettingsStore.current.useCookieFeed
-        val (neuroQueries, updatedServed) = if (!useAccountFeed) {
-            LocalTasteEngine.pickDiscoveryQueries(profile = profile, count = 4, pageIndex = 0)
-        } else emptyList<String>() to profile.topicLastServedMs
-        val fetched = coroutineScope {
-            val ytDef = async {
-                if (useAccountFeed) InnerTubeFeedClient.fetchHomeFeed(isRefresh = isRefresh) else emptyList()
-            }
-            val bDef = async { clean(YouTubeEngine.searchVideos(QUERY_BHOJPURI)) }
-            val jDef = async { clean(YouTubeEngine.searchVideos(QUERY_JHANKAR)) }
-            val aDef = async { clean(YouTubeEngine.searchVideos(QUERY_ARIJIT)) }
-            val tDef = async { clean(YouTubeEngine.searchVideos(QUERY_TRENDING)) }
-            val pDef = async {
-                if (!useAccountFeed && neuroQueries.isNotEmpty()) {
-                    coroutineScope {
-                        neuroQueries.map { q -> async { clean(YouTubeEngine.searchVideos(q)) } }
-                            .flatMap { it.await() }
-                            .distinctBy { it.id }
-                    }
-                } else emptyList()
-            }
-            FeedFetchResult(
-                ytHome = ytDef.await(),
-                bhojpuri = bDef.await(),
-                jhankar = jDef.await(),
-                arijit = aDef.await(),
-                trending = tDef.await(),
-                personal = pDef.await(),
-            )
-        }
-        val ytHome = fetched.ytHome
-        val bhojpuri = fetched.bhojpuri
-        val jhankar = fetched.jhankar
-        val arijit = fetched.arijit
-        val trending = fetched.trending
-        val personal = fetched.personal
-
-        val recentIds = profile.history.take(8).map { it.id }.toSet()
-        val hasLocalBrain = profile.topicScores.isNotEmpty() || profile.artistScores.isNotEmpty() || profile.subscribedChannels.isNotEmpty()
-        val rawPool = if (!useAccountFeed && hasLocalBrain && personal.isNotEmpty()) {
-            personal + trending
-        } else {
-            val buckets = listOf(personal, bhojpuri, jhankar, arijit).filter { it.isNotEmpty() }
-            val mixed = mutableListOf<VideoItem>()
-            val seenMix = mutableSetOf<String>()
-            val maxLen = buckets.maxOfOrNull { it.size } ?: 0
-            for (i in 0 until maxLen) {
-                for (bucket in buckets) {
-                    val item = bucket.getOrNull(i) ?: continue
-                    if (seenMix.add(item.id)) mixed.add(item)
-                }
-            }
-            mixed
-        }
-        val blended = if (!useAccountFeed) {
-            val ranked = LocalTasteEngine.rankCandidates(rawPool, profile)
-            profile = LocalTasteEngine.recordImpressions(
-                profile.copy(topicLastServedMs = updatedServed),
-                ranked.take(20).map { it.id },
-            )
-            save()
-            ranked
-        } else {
-            rawPool
-        }
-        val localForYou = blended.sortedBy { if (it.id in recentIds) 1 else 0 }.take(30)
-        val finalForYou = if (ytHome.isNotEmpty()) {
-            // Blend 75% personalized YouTube Home + 25% fresh discovery from unexplored categories/history
-            val ytSeen = ytHome.map { it.id }.toSet()
-            val freshDiscovery = (localForYou + trending + bhojpuri + jhankar + arijit)
-                .filterNot { it.id in ytSeen || it.id in profile.seenFeedIds }
-                .shuffled()
-                .distinctBy { it.id }
-                .take(12)
-            val combined = mutableListOf<VideoItem>()
-            var dIdx = 0
-            ytHome.forEachIndexed { idx, item ->
-                combined.add(item)
-                if ((idx + 1) % 3 == 0 && dIdx < freshDiscovery.size) {
-                    combined.add(freshDiscovery[dIdx++])
-                }
-            }
-            val topIds = combined.take(15).map { it.id }
-            profile = profile.copy(
-                seenFeedIds = (profile.seenFeedIds + topIds).distinct().takeLast(200),
-            )
-            save()
-            combined
-        } else {
-            val rotated = localForYou.ifEmpty { trending }
-            val unseen = rotated.filterNot { it.id in profile.seenFeedIds }.shuffled()
-            val seen = rotated.filter { it.id in profile.seenFeedIds }.shuffled()
-            (unseen + seen).also { list ->
+        if (useAccountFeed) {
+            val ytHome = InnerTubeFeedClient.fetchHomeFeed(isRefresh = isRefresh)
+            if (ytHome.isNotEmpty()) {
                 profile = profile.copy(
-                    seenFeedIds = (profile.seenFeedIds + list.take(12).map { it.id }).distinct().takeLast(200),
+                    seenFeedIds = (profile.seenFeedIds + ytHome.take(15).map { it.id }).distinct().takeLast(200),
                 )
                 save()
+                return@withContext FeedData(
+                    forYou = ytHome,
+                    activeTab = HomeTabs.FOR_YOU,
+                    fromYouTubeAccount = true,
+                    cachedAtMs = now,
+                ).also(::saveCachedFeed)
             }
         }
 
-        FeedData(
-            forYou = finalForYou,
-            bhojpuri = bhojpuri,
-            jhankar = jhankar,
-            arijit = arijit,
-            trending = trending,
-            fromYouTubeAccount = ytHome.isNotEmpty(),
+        // Zero-login fast path: only 2 targeted discovery queries instead of 8 parallel requests.
+        val (neuroQueries, updatedServed) = LocalTasteEngine.pickDiscoveryQueries(
+            profile = profile,
+            count = 2,
+            pageIndex = 0,
         )
+        val buckets = coroutineScope {
+            neuroQueries.map { q -> async { clean(YouTubeEngine.searchVideos(q)) } }.awaitAll()
+        }.filter { it.isNotEmpty() }
+
+        val rawPool = mutableListOf<VideoItem>()
+        val seenMix = mutableSetOf<String>()
+        val maxLen = buckets.maxOfOrNull { it.size } ?: 0
+        for (i in 0 until maxLen) {
+            for (bucket in buckets) {
+                val item = bucket.getOrNull(i) ?: continue
+                if (seenMix.add(item.id)) rawPool.add(item)
+            }
+        }
+
+        val recentIds = profile.history.take(8).map { it.id }.toSet()
+        val ranked = LocalTasteEngine.rankCandidates(rawPool, profile)
+        val sorted = ranked.sortedBy { if (it.id in recentIds) 1 else 0 }.take(30)
+        val unseen = sorted.filterNot { it.id in profile.seenFeedIds }
+        val seen = sorted.filter { it.id in profile.seenFeedIds }
+        val finalList = (unseen + seen).distinctBy { it.id }
+
+        profile = LocalTasteEngine.recordImpressions(
+            profile.copy(
+                topicLastServedMs = updatedServed,
+                seenFeedIds = (profile.seenFeedIds + finalList.take(12).map { it.id }).distinct().takeLast(200),
+            ),
+            finalList.take(20).map { it.id },
+        )
+        save()
+
+        FeedData(
+            forYou = finalList,
+            activeTab = HomeTabs.FOR_YOU,
+            fromYouTubeAccount = false,
+            cachedAtMs = now,
+        ).also(::saveCachedFeed)
     }
 }

@@ -1,10 +1,24 @@
 package com.nuvioyt.app.ui.nuvio.components
 
 import android.content.res.Configuration
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,8 +27,12 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -32,26 +50,254 @@ import androidx.compose.material3.SheetState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import com.nuvioyt.app.ui.nuvio.theme.NuvioRadius
 import com.nuvioyt.app.ui.nuvio.theme.NuvioSurfaceEdge
 import com.nuvioyt.app.ui.nuvio.theme.nuvioPalette
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.HazeTint
+import dev.chrisbanes.haze.hazeEffect
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 private val FloatingSheetShape = RoundedCornerShape(NuvioRadius.sheet)
+internal val NavbarGlassBase = Color(0xFF1C1C1E)
+internal val NavbarGlassEdge = Brush.verticalGradient(
+    listOf(Color.White.copy(alpha = 0.27f), Color.White.copy(alpha = 0.04f)),
+)
+
+val LocalHazeState = compositionLocalOf<HazeState?> { null }
+val LocalSheetOverlayHost = compositionLocalOf<NuvioSheetOverlayHost?> { null }
+
+internal class SheetOverlayEntry(
+    val id: Any,
+    val showDragHandle: Boolean,
+    val modifier: Modifier,
+    val onDismiss: State<() -> Unit>,
+    val content: State<@Composable ColumnScope.() -> Unit>,
+)
 
 /**
- * Verbatim port of NuvioMobile's NuvioModalBottomSheet:
- * Floating 10.dp inset, 28.dp rounded corners, 1.dp SurfaceEdge vertical hairline highlight,
- * slim 36x4 drag handle.
+ * Renders floating bottom sheets inside the same Compose window as `hazeSource` so real
+ * frosted glass blur (`Haze`) works reliably on every Android version and OEM (including Samsung One UI).
+ */
+@Stable
+class NuvioSheetOverlayHost {
+    internal val entries = mutableStateListOf<SheetOverlayEntry>()
+
+    internal fun attach(entry: SheetOverlayEntry) {
+        val idx = entries.indexOfFirst { it.id === entry.id }
+        if (idx >= 0) entries[idx] = entry else entries.add(entry)
+    }
+
+    internal fun detach(id: Any) {
+        entries.removeAll { it.id === id }
+    }
+}
+
+@Composable
+fun NuvioSheetOverlayLayer(
+    host: NuvioSheetOverlayHost,
+    hazeState: HazeState?,
+) {
+    val active = host.entries.lastOrNull()
+    var lastEntry by remember { mutableStateOf<SheetOverlayEntry?>(null) }
+    if (active != null) lastEntry = active
+    val palette = MaterialTheme.nuvioPalette
+    val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val scope = rememberCoroutineScope()
+    val dragOffsetY = remember { Animatable(0f) }
+    var sheetHeightPx by remember { mutableFloatStateOf(0f) }
+    var isDismissingByDrag by remember { mutableStateOf(false) }
+    val dismissThresholdPx = with(LocalDensity.current) { 96.dp.toPx() }
+    val dismissVelocityPx = with(LocalDensity.current) { 650.dp.toPx() }
+    val dismissSlideDistancePx = with(LocalDensity.current) { 420.dp.toPx() }
+    val extraBottomPadPx = with(LocalDensity.current) { 48.dp.toPx() }
+
+    // Reset only when a NEW sheet opens — never snap back to 0 during exit animation!
+    LaunchedEffect(active?.id) {
+        if (active != null) {
+            isDismissingByDrag = false
+            dragOffsetY.snapTo(0f)
+        }
+    }
+
+    fun settleDrag(velocityY: Float) {
+        if (isDismissingByDrag) return
+        val currentTarget = host.entries.lastOrNull()
+        if (currentTarget != null && (dragOffsetY.value > dismissThresholdPx || velocityY > dismissVelocityPx)) {
+            isDismissingByDrag = true
+            scope.launch {
+                val targetY = maxOf(sheetHeightPx + extraBottomPadPx, dismissSlideDistancePx)
+                dragOffsetY.animateTo(
+                    targetValue = targetY,
+                    animationSpec = tween(durationMillis = 150, easing = FastOutLinearInEasing),
+                )
+                currentTarget.onDismiss.value.invoke()
+            }
+        } else {
+            scope.launch { dragOffsetY.animateTo(0f, tween(180)) }
+        }
+    }
+
+    val sheetNestedScroll = remember {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (source != NestedScrollSource.UserInput) return Offset.Zero
+                // If user already pulled the sheet down, let upward drag pull it back smoothly first.
+                if (available.y < 0f && dragOffsetY.value > 0f) {
+                    val consumedY = available.y.coerceAtLeast(-dragOffsetY.value)
+                    scope.launch { dragOffsetY.snapTo((dragOffsetY.value + consumedY).coerceAtLeast(0f)) }
+                    return Offset(0f, consumedY)
+                }
+                return Offset.Zero
+            }
+
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                if (source != NestedScrollSource.UserInput) return Offset.Zero
+                // Inner list is at top and user is dragging down -> pull the sheet down.
+                if (available.y > 0f) {
+                    scope.launch { dragOffsetY.snapTo((dragOffsetY.value + available.y).coerceAtLeast(0f)) }
+                    return Offset(0f, available.y)
+                }
+                return Offset.Zero
+            }
+
+            override suspend fun onPreFling(available: Velocity): Velocity {
+                if (dragOffsetY.value > 0f) {
+                    settleDrag(available.y)
+                    return available
+                }
+                return Velocity.Zero
+            }
+        }
+    }
+
+    BackHandler(enabled = active != null) {
+        active?.onDismiss?.value?.invoke()
+    }
+
+    AnimatedVisibility(
+        visible = active != null,
+        enter = fadeIn(tween(180)),
+        exit = fadeOut(tween(if (isDismissingByDrag) 100 else 160)),
+    ) {
+        val scrimInteraction = remember { MutableInteractionSource() }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.34f))
+                .clickable(
+                    interactionSource = scrimInteraction,
+                    indication = null,
+                    onClick = { host.entries.lastOrNull()?.onDismiss?.value?.invoke() },
+                ),
+            contentAlignment = Alignment.BottomCenter,
+        ) {
+            val current = lastEntry
+            if (current != null) {
+                val cardInteraction = remember { MutableInteractionSource() }
+                Column(
+                    modifier = current.modifier
+                        .animateEnterExit(
+                            enter = slideInVertically(tween(220)) { it / 2 },
+                            exit = if (isDismissingByDrag) {
+                                ExitTransition.None
+                            } else {
+                                slideOutVertically(tween(180, easing = FastOutLinearInEasing)) { it }
+                            },
+                        )
+                        .navigationBarsPadding()
+                        .imePadding()
+                        .then(if (isLandscape) Modifier.widthIn(max = 390.dp) else Modifier.fillMaxWidth())
+                        .padding(
+                            horizontal = if (isLandscape) 12.dp else 10.dp,
+                            vertical = if (isLandscape) 6.dp else 10.dp,
+                        )
+                        .onSizeChanged { sheetHeightPx = it.height.toFloat() }
+                        .offset { IntOffset(0, dragOffsetY.value.roundToInt()) }
+                        .nestedScroll(sheetNestedScroll)
+                        .clip(FloatingSheetShape)
+                        .then(
+                            if (hazeState != null) {
+                                Modifier.hazeEffect(state = hazeState) {
+                                    blurRadius = 26.dp
+                                    backgroundColor = NavbarGlassBase
+                                    tints = listOf(HazeTint(NavbarGlassBase.copy(alpha = 0.58f)))
+                                    noiseFactor = 0f
+                                }
+                            } else {
+                                Modifier.background(NavbarGlassBase.copy(alpha = 0.85f))
+                            },
+                        )
+                        .border(0.75.dp, NavbarGlassEdge, FloatingSheetShape)
+                        .draggable(
+                            orientation = Orientation.Vertical,
+                            state = rememberDraggableState { delta ->
+                                scope.launch {
+                                    dragOffsetY.snapTo((dragOffsetY.value + delta).coerceAtLeast(0f))
+                                }
+                            },
+                            onDragStopped = { velocity -> settleDrag(velocity) },
+                        )
+                        .clickable(
+                            interactionSource = cardInteraction,
+                            indication = null,
+                            onClick = {},
+                        ),
+                ) {
+                    if (current.showDragHandle) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.CenterHorizontally)
+                                .padding(top = 8.dp, bottom = 2.dp)
+                                .size(width = 32.dp, height = 3.5.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(palette.borderStrong),
+                        )
+                    }
+                    current.content.value.invoke(this)
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Floating modal bottom sheet rendered inside `NuvioSheetOverlayLayer` (with true frosted
+ * Haze glass matching `FloatingNavigationBar`), falling back to `ModalBottomSheet` if no
+ * overlay host is present in the composition.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -62,6 +308,27 @@ fun NuvioFloatingBottomSheet(
     showDragHandle: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    val host = LocalSheetOverlayHost.current
+    if (host != null) {
+        val id = remember { Any() }
+        val currentOnDismiss = rememberUpdatedState(onDismissRequest)
+        val currentContent = rememberUpdatedState(content)
+        val entry = remember(id, showDragHandle, modifier) {
+            SheetOverlayEntry(
+                id = id,
+                showDragHandle = showDragHandle,
+                modifier = modifier,
+                onDismiss = currentOnDismiss,
+                content = currentContent,
+            )
+        }
+        DisposableEffect(host, entry) {
+            host.attach(entry)
+            onDispose { host.detach(id) }
+        }
+        return
+    }
+
     val palette = MaterialTheme.nuvioPalette
     val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
     ModalBottomSheet(
@@ -79,8 +346,8 @@ fun NuvioFloatingBottomSheet(
                     .then(if (isLandscape) Modifier.widthIn(max = 390.dp) else Modifier.fillMaxWidth())
                     .padding(horizontal = if (isLandscape) 12.dp else 10.dp, vertical = if (isLandscape) 6.dp else 10.dp)
                     .clip(FloatingSheetShape)
-                    .background(palette.surfaceSheet)
-                    .border(1.dp, NuvioSurfaceEdge, FloatingSheetShape),
+                    .background(NavbarGlassBase.copy(alpha = 0.85f))
+                    .border(0.75.dp, NavbarGlassEdge, FloatingSheetShape),
             ) {
                 if (showDragHandle) {
                     Box(

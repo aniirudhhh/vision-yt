@@ -124,4 +124,34 @@ class InnerTubeFeedClientTest {
         assertEquals(68_000L, video.views)
         assertEquals("11d ago", video.uploadedText)
     }
+
+    @Test
+    fun parsesChannelTotalViewsFromPublicAboutMetadata() {
+        val html = """
+            <script>
+            var ytInitialData = {"contents":{"aboutChannelRenderer":{"metadata":{"aboutChannelViewModel":{
+              "description":"Text with a } brace and escaped quote: \"ok\";",
+              "viewCountText":"1,467,194,074 views"
+            }}}}};
+            </script>
+        """.trimIndent()
+
+        assertEquals(1_467_194_074L, InnerTubeFeedClient.parseChannelTotalViewsFromAboutHtml(html))
+    }
+
+    @Test
+    fun returnsNullWhenAboutMetadataHasNoViewCount() {
+        val html = """<script>var ytInitialData = {"contents":{}};</script>"""
+
+        assertEquals(null, InnerTubeFeedClient.parseChannelTotalViewsFromAboutHtml(html))
+    }
+
+    @Test
+    fun rejectsNonYouTubeChannelUrlsForAboutMetadata() {
+        assertEquals(
+            "https://www.youtube.com/@sample/about",
+            InnerTubeFeedClient.channelAboutUrl("https://www.youtube.com/@sample/"),
+        )
+        assertEquals(null, InnerTubeFeedClient.channelAboutUrl("https://example.com/@sample"))
+    }
 }

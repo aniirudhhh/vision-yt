@@ -43,6 +43,12 @@ data class ChannelTabPage(
     val playlists: List<ChannelPlaylistItem>,
     val nextPage: Page?,
     val isPlaylists: Boolean,
+    val sortOptionPages: Map<String, Page> = emptyMap(),
+)
+
+data class ChannelSortOption(
+    val label: String,
+    val page: Page?,
 )
 
 /**
@@ -58,7 +64,9 @@ object ChannelEngine {
     }
 
     private data class CachedProfile(val data: ChannelProfileData, val atMs: Long)
+    private data class CachedChannelViews(val views: Long?, val atMs: Long)
     private val profileCache = ConcurrentHashMap<String, CachedProfile>()
+    private val channelViewsCache = ConcurrentHashMap<String, CachedChannelViews>()
     private val resolvedUrlCache = ConcurrentHashMap<String, String>()
 
     suspend fun resolveChannelUrl(name: String, hintUrl: String = ""): String? = withContext(Dispatchers.IO) {
@@ -120,15 +128,24 @@ object ChannelEngine {
         }
     }
 
+    suspend fun loadChannelTotalViews(channelUrl: String): Long? = withContext(Dispatchers.IO) {
+        channelViewsCache[channelUrl]?.let { cached ->
+            if (System.currentTimeMillis() - cached.atMs < CACHE_TTL_MS) return@withContext cached.views
+        }
+        val views = InnerTubeFeedClient.fetchPublicChannelTotalViews(channelUrl)
+        channelViewsCache[channelUrl] = CachedChannelViews(views, System.currentTimeMillis())
+        views
+    }
+
     suspend fun loadTab(tab: ChannelTabRef, page: Page? = null): ChannelTabPage = withContext(Dispatchers.IO) {
         val isPlaylists = tab.key.contains("playlist") || tab.key.contains("album") || tab.key.contains("release")
         runCatching {
             if (page == null) {
                 val info = ChannelTabInfo.getInfo(service, tab.handler)
-                parseTabItems(info.relatedItems, info.nextPage, isPlaylists)
+                parseTabItems(info.relatedItems, info.nextPage, isPlaylists, info.sortOptionPages.orEmpty())
             } else {
                 val more = ChannelTabInfo.getMoreItems(service, tab.handler, page)
-                parseTabItems(more.items, more.nextPage, isPlaylists)
+                parseTabItems(more.items, more.nextPage, isPlaylists, more.sortOptionPages.orEmpty())
             }
         }.getOrElse { err ->
             Log.w(TAG, "Failed loading tab ${tab.label}: ${err.message}")
@@ -136,7 +153,28 @@ object ChannelEngine {
         }
     }
 
-    private fun parseTabItems(items: List<Any>, nextPage: Page?, isPlaylists: Boolean): ChannelTabPage {
+    fun sortOptions(sortOptionPages: Map<String, Page>): List<ChannelSortOption> {
+        val options = sortOptionPages.entries
+            .filter { (label, _) -> label.isNotBlank() && !label.equals("Latest", ignoreCase = true) }
+            .sortedWith(
+                compareBy<Map.Entry<String, Page>> {
+                    when (it.key.lowercase()) {
+                        "popular" -> 0
+                        "oldest" -> 1
+                        else -> 2
+                    }
+                }.thenBy { it.key },
+            )
+            .map { (label, page) -> ChannelSortOption(label.replaceFirstChar { it.uppercase() }, page) }
+        return listOf(ChannelSortOption("Latest", null)) + options
+    }
+
+    private fun parseTabItems(
+        items: List<Any>,
+        nextPage: Page?,
+        isPlaylists: Boolean,
+        sortOptionPages: Map<String, Page> = emptyMap(),
+    ): ChannelTabPage {
         val videos = mutableListOf<VideoItem>()
         val playlists = mutableListOf<ChannelPlaylistItem>()
         for (item in items) {
@@ -158,7 +196,13 @@ object ChannelEngine {
                 }
             }
         }
-        return ChannelTabPage(videos, playlists, nextPage, isPlaylists || (videos.isEmpty() && playlists.isNotEmpty()))
+        return ChannelTabPage(
+            videos = videos,
+            playlists = playlists,
+            nextPage = nextPage,
+            isPlaylists = isPlaylists || (videos.isEmpty() && playlists.isNotEmpty()),
+            sortOptionPages = sortOptionPages,
+        )
     }
 
     suspend fun loadPlaylistVideos(playlistUrl: String): List<VideoItem> = withContext(Dispatchers.IO) {

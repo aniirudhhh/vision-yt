@@ -18,14 +18,19 @@ import okhttp3.ConnectionPool
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.RequestBody.Companion.toRequestBody
+import org.schabi.newpipe.extractor.InfoItem
 import org.schabi.newpipe.extractor.NewPipe
+import org.schabi.newpipe.extractor.Page
 import org.schabi.newpipe.extractor.ServiceList
 import org.schabi.newpipe.extractor.StreamingService
+import org.schabi.newpipe.extractor.channel.ChannelInfoItem
 import org.schabi.newpipe.extractor.downloader.Downloader
 import org.schabi.newpipe.extractor.downloader.Request
 import org.schabi.newpipe.extractor.downloader.Response
 import org.schabi.newpipe.extractor.exceptions.ReCaptchaException
+import org.schabi.newpipe.extractor.kiosk.KioskInfo
 import org.schabi.newpipe.extractor.localization.Localization
+import org.schabi.newpipe.extractor.playlist.PlaylistInfoItem
 import org.schabi.newpipe.extractor.search.SearchInfo
 import org.schabi.newpipe.extractor.stream.AudioStream
 import org.schabi.newpipe.extractor.stream.AudioTrackType
@@ -119,6 +124,13 @@ object YouTubeEngine {
             depth++
         }
         return false
+    }
+
+    fun playbackErrorMessage(error: Throwable?): String {
+        if (isBotBlockError(error)) {
+            return "YouTube needs sign-in or verification. Connect your account, try another network, or retry later."
+        }
+        return error?.message ?: "Failed to load video"
     }
 
     /** Shared HTTP/2 pooled client reused for NewPipe extraction. */
@@ -224,6 +236,192 @@ object YouTubeEngine {
             val info = SearchInfo.getInfo(service, qh)
             info.relatedItems.filterIsInstance<StreamInfoItem>().mapNotNull { it.toVideoItem() }
         }.getOrDefault(emptyList())
+    }
+
+    suspend fun loadKioskVideos(kioskId: String): List<VideoItem> = withContext(Dispatchers.IO) {
+        runCatching {
+            val handler = service.kioskList.getListLinkHandlerFactoryByType(kioskId).fromId(kioskId)
+            val info = KioskInfo.getInfo(service, handler.url)
+            info.relatedItems.filterIsInstance<StreamInfoItem>().mapNotNull { it.toVideoItem() }
+        }.getOrElse { err ->
+            Log.w(TAG, "Kiosk '$kioskId' failed: ${err.message}")
+            emptyList()
+        }
+    }
+
+    data class SearchPage(
+        val items: List<SearchResultItem>,
+        val nextPage: Page?,
+    )
+
+    data class SearchSuggestion(
+        val text: String,
+        val isRecent: Boolean,
+    )
+
+    suspend fun searchSuggestions(query: String): List<String> = withContext(Dispatchers.IO) {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return@withContext emptyList()
+        runCatching {
+            service.suggestionExtractor.suggestionList(trimmed)
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+        }.getOrElse { err ->
+            Log.d(TAG, "Suggestions failed for '$trimmed': ${err.message}")
+            emptyList()
+        }
+    }
+
+    internal fun mergeSearchSuggestions(
+        query: String,
+        recentSearches: List<String>,
+        remoteSuggestions: List<String>,
+        maxRecent: Int = 3,
+        limit: Int = 10,
+    ): List<SearchSuggestion> {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty() || limit <= 0) return emptyList()
+        val seen = LinkedHashSet<String>()
+        val out = ArrayList<SearchSuggestion>(limit)
+        if (maxRecent > 0) {
+            for (recent in recentSearches) {
+                if (out.size >= maxRecent || out.size >= limit) break
+                val clean = recent.trim()
+                if (clean.isNotEmpty() && clean.contains(trimmed, ignoreCase = true) && seen.add(clean.lowercase())) {
+                    out.add(SearchSuggestion(clean, isRecent = true))
+                }
+            }
+        }
+        for (remote in remoteSuggestions) {
+            if (out.size >= limit) break
+            val clean = remote.trim()
+            if (clean.isNotEmpty() && seen.add(clean.lowercase())) {
+                out.add(SearchSuggestion(clean, isRecent = false))
+            }
+        }
+        return out
+    }
+
+    suspend fun search(
+        query: String,
+        filter: SearchFilter = SearchFilter.ALL,
+    ): List<SearchResultItem> = searchPage(query, filter, null).items
+
+    suspend fun searchPage(
+        query: String,
+        filter: SearchFilter = SearchFilter.ALL,
+        page: Page? = null,
+    ): SearchPage = withContext(Dispatchers.IO) {
+        runCatching {
+            val qh = service.searchQHFactory.fromQuery(query, listOf(filter.contentFilter), null)
+            val result = if (page == null) {
+                val info = SearchInfo.getInfo(service, qh)
+                val mapped = mapSearchItems(info.relatedItems, filter)
+                SearchPage(mapped, info.nextPage)
+            } else {
+                val more = SearchInfo.getMoreItems(service, qh, page)
+                val mapped = mapSearchItems(more.items, filter)
+                SearchPage(mapped, more.nextPage)
+            }
+            val videos = result.items.count { it is SearchResultItem.Video }
+            val channels = result.items.count { it is SearchResultItem.Channel }
+            val playlists = result.items.count { it is SearchResultItem.Playlist }
+            Log.d(
+                TAG,
+                "Search($filter, more=${page != null}) '$query' -> V=$videos C=$channels P=$playlists next=${result.nextPage != null}",
+            )
+            result
+        }.getOrElse { err ->
+            Log.w(TAG, "Search($filter, more=${page != null}) failed for '$query': ${err.message}")
+            SearchPage(emptyList(), null)
+        }
+    }
+
+    internal fun mergeSearchResults(
+        existing: List<SearchResultItem>,
+        incoming: List<SearchResultItem>,
+    ): List<SearchResultItem> {
+        if (incoming.isEmpty()) return existing
+        if (existing.isEmpty()) return incoming.distinctBy { it.key }
+        val seen = LinkedHashSet<String>(existing.size + incoming.size)
+        val merged = ArrayList<SearchResultItem>(existing.size + incoming.size)
+        for (item in existing) {
+            if (seen.add(item.key)) merged.add(item)
+        }
+        for (item in incoming) {
+            if (seen.add(item.key)) merged.add(item)
+        }
+        return merged
+    }
+
+    internal fun mapSearchItems(
+        items: List<InfoItem>,
+        filter: SearchFilter = SearchFilter.ALL,
+    ): List<SearchResultItem> {
+        val seenKeys = LinkedHashSet<String>()
+        val results = mutableListOf<SearchResultItem>()
+        for (item in items) {
+            val mapped: SearchResultItem? = when (item) {
+                is StreamInfoItem -> {
+                    if (filter == SearchFilter.ALL || filter == SearchFilter.VIDEOS) {
+                        item.toVideoItem()?.let(SearchResultItem::Video)
+                    } else {
+                        null
+                    }
+                }
+
+                is ChannelInfoItem -> {
+                    if (filter == SearchFilter.ALL || filter == SearchFilter.CHANNELS) {
+                        val url = item.url.orEmpty()
+                        val name = item.name.orEmpty()
+                        if (url.isNotBlank() && name.isNotBlank()) {
+                            SearchResultItem.Channel(
+                                url = url,
+                                name = name,
+                                avatar = item.thumbnails.maxByOrNull { it.width }?.url.orEmpty(),
+                                description = item.description.orEmpty(),
+                                subscriberCount = item.subscriberCount,
+                                streamCount = item.streamCount,
+                                verified = item.isVerified,
+                            )
+                        } else {
+                            null
+                        }
+                    } else {
+                        null
+                    }
+                }
+
+                is PlaylistInfoItem -> {
+                    if (filter == SearchFilter.ALL || filter == SearchFilter.PLAYLISTS) {
+                        val url = item.url.orEmpty()
+                        val name = item.name.orEmpty()
+                        if (url.isNotBlank() && name.isNotBlank()) {
+                            SearchResultItem.Playlist(
+                                playlist = ChannelPlaylistItem(
+                                    url = url,
+                                    name = name,
+                                    thumbnail = item.thumbnails.maxByOrNull { it.width }?.url.orEmpty(),
+                                    streamCount = item.streamCount,
+                                ),
+                                uploaderName = item.uploaderName.orEmpty(),
+                                uploaderVerified = item.isUploaderVerified,
+                            )
+                        } else {
+                            null
+                        }
+                    } else {
+                        null
+                    }
+                }
+
+                else -> null
+            }
+            if (mapped != null && seenKeys.add(mapped.key)) {
+                results.add(mapped)
+            }
+        }
+        return results
     }
 
     fun cachedStreamCount(): Int = streamCache.size
@@ -594,7 +792,16 @@ object YouTubeEngine {
                 level = io.sentry.SentryLevel.WARNING
                 setData("has_cookies", hasCookies)
                 setData("prefer_auth", preferAuthenticated)
-                setData("clients", summary)
+                setData(
+                    "fallback_trigger",
+                    when {
+                        preferAuthenticated -> "login_required"
+                        excludeClients.isNotEmpty() -> "client_rotation"
+                        else -> "primary_failure"
+                    },
+                )
+                setData("client_attempt_count", diagnostics.size)
+                setData("client_results", diagnostics.toList())
             }
             io.sentry.Sentry.addBreadcrumb(crumb)
         }

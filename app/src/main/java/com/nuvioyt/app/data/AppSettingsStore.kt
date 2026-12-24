@@ -59,6 +59,22 @@ enum class AutoplaySound(val key: String, val label: String, val description: St
     }
 }
 
+object HomeTabs {
+    const val FOR_YOU = "For You"
+    const val TRENDING = "Trending"
+    const val MUSIC = "Music"
+    const val GAMING = "Gaming"
+    const val PODCASTS = "Podcasts"
+    const val TECH = "Tech"
+
+    val ALL = listOf(FOR_YOU, TRENDING, MUSIC, GAMING, PODCASTS, TECH)
+
+    fun normalize(raw: String?): String = when (raw) {
+        FOR_YOU, TRENDING, MUSIC, GAMING, PODCASTS, TECH -> raw
+        else -> FOR_YOU
+    }
+}
+
 @Serializable
 data class AppSettings(
     // Appearance (default = NuvioMobile's real White monochrome theme)
@@ -109,9 +125,11 @@ object AppSettingsStore {
     fun init(context: Context) {
         val f = File(context.filesDir, "settings.json")
         file = f
-        _state.value = runCatching {
+        val loaded = runCatching {
             if (f.exists()) json.decodeFromString<AppSettings>(f.readText()) else AppSettings()
         }.getOrDefault(AppSettings())
+        val normalizedTab = HomeTabs.normalize(loaded.defaultHomeTab)
+        _state.value = if (normalizedTab == loaded.defaultHomeTab) loaded else loaded.copy(defaultHomeTab = normalizedTab)
     }
 
     fun update(transform: (AppSettings) -> AppSettings) {

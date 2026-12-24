@@ -32,6 +32,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -40,12 +42,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -63,11 +65,13 @@ import com.nuvioyt.app.data.ChannelEngine
 import com.nuvioyt.app.data.ChannelNavRequest
 import com.nuvioyt.app.data.ChannelPlaylistItem
 import com.nuvioyt.app.data.ChannelProfileData
+import com.nuvioyt.app.data.ChannelSortOption
 import com.nuvioyt.app.data.ChannelTabRef
 import com.nuvioyt.app.data.SubscribedChannel
 import com.nuvioyt.app.data.TasteStore
 import com.nuvioyt.app.data.VideoItem
 import com.nuvioyt.app.data.formatSubscribers
+import com.nuvioyt.app.data.formatViews
 import com.nuvioyt.app.ui.components.ConfettiBurst
 import com.nuvioyt.app.ui.components.VideoListRow
 import com.nuvioyt.app.ui.components.VisionIcons
@@ -108,9 +112,15 @@ fun ChannelScreen(
     var tabVideos by remember(request.url, request.name) { mutableStateOf<List<VideoItem>>(emptyList()) }
     var tabPlaylists by remember(request.url, request.name) { mutableStateOf<List<ChannelPlaylistItem>>(emptyList()) }
     var tabNextPage by remember(request.url, request.name) { mutableStateOf<Page?>(null) }
+    var tabSortOptionPages by remember(request.url, request.name) { mutableStateOf<Map<String, Page>>(emptyMap()) }
+    var selectedSortLabel by remember(request.url, request.name) { mutableStateOf("Latest") }
+    var isSortMenuExpanded by remember(request.url, request.name) { mutableStateOf(false) }
     var tabIsPlaylists by remember(request.url, request.name) { mutableStateOf(false) }
     var isLoadingTab by remember(request.url, request.name) { mutableStateOf(false) }
     var isLoadingMore by remember(request.url, request.name) { mutableStateOf(false) }
+    var channelTotalViews by remember(request.url, request.name) { mutableStateOf<Long?>(null) }
+    var channelTotalViewsLoaded by remember(request.url, request.name) { mutableStateOf(false) }
+    var isLoadingChannelTotalViews by remember(request.url, request.name) { mutableStateOf(false) }
 
     var bioExpanded by remember(request.url, request.name) { mutableStateOf(false) }
     var subscribed by remember(request.url, request.name) {
@@ -153,6 +163,24 @@ fun ChannelScreen(
         profile?.tabs?.getOrNull(selectedTabIndex)
     }
     val isAboutTab = selectedTabIndex >= (profile?.tabs?.size ?: 0)
+    LaunchedEffect(profile?.url, isAboutTab) {
+        val channel = profile ?: return@LaunchedEffect
+        if (!isAboutTab || channelTotalViewsLoaded) return@LaunchedEffect
+        isLoadingChannelTotalViews = true
+        try {
+            channelTotalViews = ChannelEngine.loadChannelTotalViews(channel.url)
+            channelTotalViewsLoaded = true
+        } finally {
+            isLoadingChannelTotalViews = false
+        }
+    }
+    val channelSortOptions = remember(activeTabRef?.key, tabSortOptionPages) {
+        if (activeTabRef?.key?.contains("video") == true) {
+            ChannelEngine.sortOptions(tabSortOptionPages)
+        } else {
+            emptyList()
+        }
+    }
 
     LaunchedEffect(profile?.url, activeTabRef?.key) {
         val tab = activeTabRef ?: return@LaunchedEffect
@@ -160,32 +188,71 @@ fun ChannelScreen(
         tabVideos = emptyList()
         tabPlaylists = emptyList()
         tabNextPage = null
+        tabSortOptionPages = emptyMap()
+        selectedSortLabel = "Latest"
+        isSortMenuExpanded = false
         val pageData = ChannelEngine.loadTab(tab, null)
         tabVideos = pageData.videos
         tabPlaylists = pageData.playlists
         tabNextPage = pageData.nextPage
+        tabSortOptionPages = pageData.sortOptionPages
         tabIsPlaylists = pageData.isPlaylists
         isLoadingTab = false
     }
 
-    // Infinite scroll load-more when nearing bottom of active tab
-    val shouldLoadMore by remember {
-        derivedStateOf {
-            val info = listState.layoutInfo
-            val last = info.visibleItemsInfo.lastOrNull()?.index ?: 0
-            tabNextPage != null && !isLoadingMore && !isLoadingTab && last >= info.totalItemsCount - 3
+    fun selectSortOption(option: ChannelSortOption) {
+        val tab = activeTabRef ?: return
+        if (isLoadingTab || isLoadingMore) return
+        if (option.label == selectedSortLabel) {
+            isSortMenuExpanded = false
+            return
+        }
+        selectedSortLabel = option.label
+        isSortMenuExpanded = false
+        isLoadingTab = true
+        scope.launch {
+            tabVideos = emptyList()
+            tabPlaylists = emptyList()
+            tabNextPage = null
+            try {
+                val pageData = if (option.page == null) {
+                    ChannelEngine.loadTab(tab)
+                } else {
+                    ChannelEngine.loadTab(tab, option.page)
+                }
+                tabVideos = pageData.videos
+                tabPlaylists = pageData.playlists
+                tabNextPage = pageData.nextPage
+                if (pageData.sortOptionPages.isNotEmpty()) {
+                    tabSortOptionPages = pageData.sortOptionPages
+                }
+                tabIsPlaylists = pageData.isPlaylists
+            } finally {
+                isLoadingTab = false
+            }
         }
     }
-    LaunchedEffect(shouldLoadMore) {
+
+    LaunchedEffect(activeTabRef?.key, selectedSortLabel) {
         val tab = activeTabRef ?: return@LaunchedEffect
-        val page = tabNextPage ?: return@LaunchedEffect
-        if (!shouldLoadMore) return@LaunchedEffect
-        isLoadingMore = true
-        val more = ChannelEngine.loadTab(tab, page)
-        tabVideos = (tabVideos + more.videos).distinctBy { it.id }
-        tabPlaylists = (tabPlaylists + more.playlists).distinctBy { it.url }
-        tabNextPage = more.nextPage
-        isLoadingMore = false
+        snapshotFlow {
+            val info = listState.layoutInfo
+            val last = info.visibleItemsInfo.lastOrNull()?.index ?: 0
+            tabNextPage.takeIf {
+                it != null && !isLoadingMore && !isLoadingTab && last >= info.totalItemsCount - 3
+            }
+        }.collect { page ->
+            if (page == null) return@collect
+            isLoadingMore = true
+            try {
+                val more = ChannelEngine.loadTab(tab, page)
+                tabVideos = (tabVideos + more.videos).distinctBy { it.id }
+                tabPlaylists = (tabPlaylists + more.playlists).distinctBy { it.url }
+                tabNextPage = more.nextPage
+            } finally {
+                isLoadingMore = false
+            }
+        }
     }
 
     Box(modifier = Modifier.fillMaxSize().background(palette.background)) {
@@ -434,6 +501,67 @@ fun ChannelScreen(
                     }
                 }
 
+                if (channelSortOptions.size > 1) {
+                    item(key = "channel_sort") {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 2.dp),
+                        ) {
+                            Box(modifier = Modifier.align(Alignment.CenterEnd)) {
+                                NuvioChip(
+                                    label = "Sort by: $selectedSortLabel",
+                                    selected = true,
+                                    onClick = { isSortMenuExpanded = true },
+                                    compact = true,
+                                )
+                                val menuShape = RoundedCornerShape(NuvioRadius.lg)
+                                DropdownMenu(
+                                    expanded = isSortMenuExpanded,
+                                    onDismissRequest = { isSortMenuExpanded = false },
+                                    modifier = Modifier
+                                        .clip(menuShape)
+                                        .background(palette.surfaceDialog)
+                                        .border(1.dp, NuvioSurfaceEdge, menuShape),
+                                ) {
+                                    channelSortOptions.forEach { option ->
+                                        val isSelected = option.label == selectedSortLabel
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    text = option.label,
+                                                    color = if (isSelected) palette.textPrimary else palette.textSecondary,
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                )
+                                            },
+                                            trailingIcon = if (isSelected) {
+                                                {
+                                                    Icon(
+                                                        imageVector = VisionIcons.Check,
+                                                        contentDescription = "Selected",
+                                                        tint = palette.accent,
+                                                        modifier = Modifier.size(16.dp),
+                                                    )
+                                                }
+                                            } else {
+                                                null
+                                            },
+                                            modifier = Modifier
+                                                .padding(horizontal = 4.dp, vertical = 1.dp)
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(
+                                                    if (isSelected) palette.overlaySelected else Color.Transparent,
+                                                ),
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                            onClick = { selectSortOption(option) },
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 when {
                     isAboutTab -> {
                         item(key = "channel_about") {
@@ -460,6 +588,38 @@ fun ChannelScreen(
                                         style = MaterialTheme.typography.bodySmall,
                                         color = palette.textMuted,
                                     )
+                                }
+                                if (isLoadingChannelTotalViews) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        CircularProgressIndicator(
+                                            color = palette.accent,
+                                            strokeWidth = 2.dp,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                        Text(
+                                            "Loading total views",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = palette.textMuted,
+                                        )
+                                    }
+                                } else {
+                                    channelTotalViews?.let { views ->
+                                        Text(
+                                            text = "Total views: ${formatViews(views)}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = palette.textMuted,
+                                        )
+                                    }
+                                    if (channelTotalViewsLoaded && channelTotalViews == null) {
+                                        Text(
+                                            "Total views unavailable",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = palette.textMuted,
+                                        )
+                                    }
                                 }
                                 if (!p?.url.isNullOrBlank()) {
                                     Text(
