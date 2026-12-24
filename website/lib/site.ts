@@ -191,9 +191,9 @@ export const thirdParty: ThirdParty[] = [
 
 export const DOC_DATES = {
   privacy: {
-    version: "Draft 1.0",
-    effective: "Proposed 2026-12-23",
-    lastUpdated: "2026-12-23",
+    version: "Draft 1.1",
+    effective: "Proposed 2026-12-25",
+    lastUpdated: "2026-12-25",
   },
   terms: {
     version: "Draft 1.0",

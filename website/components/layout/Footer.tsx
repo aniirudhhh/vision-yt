@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { AnalyticsSettingsButton } from "@/components/analytics/GoogleAnalytics";
 import { Wordmark } from "@/components/layout/Wordmark";
 import { footerNav, site } from "@/lib/site";
 
@@ -57,10 +58,13 @@ export function Footer() {
           <p>
             {site.name} · {site.license.name}
           </p>
-          <p className="max-w-xl sm:text-right">
-            VISION is not affiliated with, endorsed by, or connected to YouTube
-            or Google.
-          </p>
+          <div className="flex flex-wrap items-center gap-4 sm:justify-end">
+            <AnalyticsSettingsButton />
+            <p className="max-w-xl sm:text-right">
+              VISION is not affiliated with, endorsed by, or connected to
+              YouTube or Google.
+            </p>
+          </div>
         </div>
       </div>
     </footer>

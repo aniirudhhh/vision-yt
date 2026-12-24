@@ -1,9 +1,9 @@
 # Privacy Policy
 
-**Document version:** Draft 1.0  
-**Proposed effective date:** 2026-12-23; this draft is not effective until published.
+**Document version:** Draft 1.1
+**Proposed effective date:** 2026-12-25; this draft is not effective until published.
 
-This draft describes data flows verified in the VISION Android application and its supplied Watch Party integration. Actual third-party handling is governed by each provider's policies and the backend configuration used by a particular build.
+This draft describes data flows verified in the VISION Android application, its supplied Watch Party integration, and the VISION website. Actual third-party handling is governed by each provider's policies and the backend configuration used by a particular build.
 
 ## 1. Data Collection and Processing
 
@@ -34,7 +34,13 @@ Network requests necessarily disclose connection information such as your IP add
 
 Third-party providers may process request data under their own privacy policies and retention practices. VISION does not control those practices.
 
-## 4. Permissions
+## 4. Website Analytics
+
+When a Google Analytics 4 measurement ID is configured for the website, the analytics script is loaded only after you choose to allow analytics. The website sends page-view events and click events for APK download links and links to the project's GitHub repository. Google Analytics may use cookies or similar browser storage and process visited page URLs, referrers, browser and device information, approximate region, and event data. No information that directly identifies you is intentionally sent. Additional events may depend on the Google Analytics property's Enhanced Measurement settings.
+
+Your choice is stored in your browser's local storage. Rejecting analytics, or changing your choice to reject in Cookie settings, prevents future analytics collection through this website. Data already sent may remain with Google under the property's retention settings and Google's policies. Google Analytics is provided by Google; see [Google's Privacy Policy](https://policies.google.com/privacy).
+
+## 5. Permissions
 
 The app declares these Android permissions for its features:
 
@@ -46,28 +52,28 @@ The app declares these Android permissions for its features:
 
 The manifest does not declare shared-storage or media-library read permissions. Downloaded media is stored in app-private storage.
 
-## 5. Diagnostics and Analytics
+## 6. Diagnostics and Analytics
 
 Sentry is used for error reporting and sampled performance tracing as described above. The app does not initialize Firebase Analytics or an advertising SDK in the inspected application code. This statement is limited to the inspected app implementation and does not describe data collected by YouTube, Android, or other third-party providers.
 
-## 6. Security
+## 7. Security
 
 Optional YouTube cookies are encrypted using Android Keystore AES-GCM before being written to app-private storage. Other local files use app-private storage. These measures do not guarantee that data is immune to device compromise, operating-system backup, or all security risks.
 
-## 7. Your Choices and Rights
+## 8. Your Choices and Rights
 
-You can use core playback without connecting a YouTube session, turn SponsorBlock off in Playback settings, avoid Watch Party, and manage local history, searches, library entries, and downloads in the app. You can disconnect the YouTube session in Settings or clear VISION's app data in Android settings.
+You can use core playback without connecting a YouTube session, turn SponsorBlock off in Playback settings, avoid Watch Party, and manage local history, searches, library entries, and downloads in the app. You can disconnect the YouTube session in Settings or clear VISION's app data in Android settings. On the website, you can reject analytics or change your choice using Cookie settings in the footer.
 
 Rights relating to data held by YouTube, GitHub, SponsorBlock, LRCLIB, Sentry, or a Supabase project are governed by the relevant provider and applicable law. Contact the relevant provider or the operator of the configured Supabase project for requests concerning data they hold.
 
-## 8. Changes to This Policy
+## 9. Changes to This Policy
 
 The project may revise this policy when the app or its data flows change. A new version and effective date should be supplied by the maintainer when the document is formally published.
 
-## 9. Contact
+## 10. Contact
 
 You can contact the maintainer at [iaminsanexdev@gmail.com](mailto:iaminsanexdev@gmail.com). The project repository is [github.com/aniirudhhh/vision-yt](https://github.com/aniirudhhh/vision-yt). Public issues are not a private support channel; do not post sensitive information there.
 
 ## Maintainer Review Required
 
-Before treating this draft as final, the maintainer should confirm the deployed Supabase project's actual retention and operator details and review applicable requirements for the jurisdictions where VISION is distributed. No governing-law jurisdiction is specified. The proposed date does not make this draft effective before publication.
+Before treating this draft as final, the maintainer should confirm the deployed Supabase project's actual retention and operator details, configure and review the website's Google Analytics property settings, and review applicable requirements for the jurisdictions where VISION is distributed. No governing-law jurisdiction is specified. The proposed date does not make this draft effective before publication.

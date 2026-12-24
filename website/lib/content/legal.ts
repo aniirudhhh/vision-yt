@@ -24,7 +24,7 @@ export type LegalDoc = {
 
 /**
  * Privacy Policy content, transcribed from the project's PRIVACY_POLICY.md
- * (Draft 1.0). Wording is preserved; formatting only is adapted for the web.
+ * (Draft 1.1). Wording is preserved; formatting only is adapted for the web.
  */
 export const privacyDoc: LegalDoc = {
   title: "Privacy Policy",
@@ -32,7 +32,7 @@ export const privacyDoc: LegalDoc = {
   effective: `${DOC_DATES.privacy.effective} — not effective until published`,
   lastUpdated: DOC_DATES.privacy.lastUpdated,
   intro: [
-    "This draft describes data flows verified in the VISION Android application and its supplied Watch Party integration. Actual third-party handling is governed by each provider's policies and the backend configuration used by a particular build.",
+    "This draft describes data flows verified in the VISION Android application, its supplied Watch Party integration, and the VISION website. Actual third-party handling is governed by each provider's policies and the backend configuration used by a particular build.",
   ],
   sections: [
     {
@@ -97,6 +97,20 @@ export const privacyDoc: LegalDoc = {
       ],
     },
     {
+      id: "website-analytics",
+      title: "Website Analytics",
+      blocks: [
+        {
+          type: "p",
+          text: "When a Google Analytics 4 measurement ID is configured for the website, the analytics script is loaded only after you choose to allow analytics. The website sends page-view events and click events for APK download links and links to the project's GitHub repository. Google Analytics may use cookies or similar browser storage and process visited page URLs, referrers, browser and device information, approximate region, and event data. No information that directly identifies you is intentionally sent. Additional events may depend on the Google Analytics property's Enhanced Measurement settings.",
+        },
+        {
+          type: "p",
+          text: "Your choice is stored in your browser's local storage. Rejecting analytics, or changing your choice to reject in Cookie settings, prevents future analytics collection through this website. Data already sent may remain with Google under the property's retention settings and Google's policies. Google Analytics is provided by Google; see Google's Privacy Policy at policies.google.com/privacy.",
+        },
+      ],
+    },
+    {
       id: "permissions",
       title: "Permissions",
       blocks: [
@@ -146,7 +160,7 @@ export const privacyDoc: LegalDoc = {
       blocks: [
         {
           type: "p",
-          text: "You can use core playback without connecting a YouTube session, turn SponsorBlock off in Playback settings, avoid Watch Party, and manage local history, searches, library entries, and downloads in the app. You can disconnect the YouTube session in Settings or clear VISION's app data in Android settings.",
+          text: "You can use core playback without connecting a YouTube session, turn SponsorBlock off in Playback settings, avoid Watch Party, and manage local history, searches, library entries, and downloads in the app. You can disconnect the YouTube session in Settings or clear VISION's app data in Android settings. On the website, you can reject analytics or change your choice using Cookie settings in the footer.",
         },
         {
           type: "p",
@@ -177,7 +191,7 @@ export const privacyDoc: LegalDoc = {
   ],
   notice: {
     title: "Maintainer Review Required",
-    body: "Before treating this draft as final, the maintainer should confirm the deployed Supabase project's actual retention and operator details and review applicable requirements for the jurisdictions where VISION is distributed. No governing-law jurisdiction is specified. The proposed date does not make this draft effective before publication.",
+    body: "Before treating this draft as final, the maintainer should confirm the deployed Supabase project's actual retention and operator details, configure and review the website's Google Analytics property settings, and review applicable requirements for the jurisdictions where VISION is distributed. No governing-law jurisdiction is specified. The proposed date does not make this draft effective before publication.",
   },
 };
 

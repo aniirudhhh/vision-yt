@@ -6,7 +6,7 @@ import { buildMetadata } from "@/lib/metadata";
 export const metadata = buildMetadata({
   title: "Privacy Policy",
   description:
-    "How VISION handles data: on-device storage, optional encrypted sessions, network requests to third-party services, permissions, and diagnostics.",
+    "How VISION handles data in the Android app and website, including optional website analytics, local storage, third-party services, and diagnostics.",
   path: "/privacy",
   keywords: ["VISION privacy", "privacy policy", "data handling"],
 });
