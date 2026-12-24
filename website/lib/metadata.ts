@@ -23,7 +23,7 @@ export function buildMetadata({
   const ogTitle = title ? `${title} · ${site.name}` : `${site.name} — ${site.tagline}`;
 
   return {
-    title,
+    ...(title !== undefined ? { title } : {}),
     description: desc,
     keywords,
     alternates: { canonical },
