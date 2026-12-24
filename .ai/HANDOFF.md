@@ -4,7 +4,7 @@
 - **Agent:** Copilot
 - **Date:** 2026-12-24 19:50 +05:30
 - **Task:** Prepare and verify the VISION `0.4.0-rc.1` candidate.
-- **Git state:** `main` at `f151591` (`v0.3.2`) with the accumulated feature work and RC changes still uncommitted. The configured remote is `origin`. No release branch or tag has been created.
+- **Git state:** Candidate changes are committed on `release/0.4.0-rc.1`, based on `v0.3.2`; the configured remote is `origin`. The branch is not pushed and no release tag has been created.
 - **Status:** Full JVM tests and optimized release build passed. The RC was installed only as `com.nuvioyt.app.localtest`; production package was not touched. No GitHub release was published.
 
 ## Candidate Details
@@ -22,7 +22,7 @@
 - **SEARCH-MIXED-DEVICE:** Verify filter switching, pagination, and opening channel/playlist results when the test app is available in the foreground.
 - **CHANNEL-SORT-DEVICE:** Select Popular and verify results/order on-device.
 - **ANR-FGS-SOAK:** Playback start/pause/resume/stop and longer ANR observation remain untested; do not bypass keyguard or interact with another app.
-- Run `git diff --check` after final documentation edits, then review/stage the intended release scope. Push the RC branch and publish `v0.4.0-rc.1` only after the user-directed candidate is ready; do not tag stable `v0.4.0` until the remaining device checks pass. If the RC tag is published, stable needs a higher version code.
+- Run `git diff --check` after final documentation edits. Push the RC branch and publish `v0.4.0-rc.1` only as a prerelease; do not tag stable `v0.4.0` until the remaining device checks pass. If the RC tag is published, stable needs a higher version code.
 
 ## Release Context
 - The stable release is still `v0.3.2` / code `33`; its tag-triggered workflow builds optimized and unminified APKs.
