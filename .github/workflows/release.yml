@@ -86,6 +86,19 @@ jobs:
             ${{ steps.apk.outputs.apk_r8 }}
             ${{ steps.apk.outputs.apk_full }}
 
+      - name: Extract tag release notes
+        id: release_notes
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          NOTES="$(git tag -l --format='%(contents)' "${GITHUB_REF_NAME}")"
+          {
+            echo "body<<__RELEASE_NOTES_EOF__"
+            if [ -n "$NOTES" ]; then
+              printf '%s\n' "$NOTES"
+            fi
+            echo "__RELEASE_NOTES_EOF__"
+          } >> "$GITHUB_OUTPUT"
+
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
@@ -98,23 +111,10 @@ jobs:
           prerelease: ${{ contains(github.ref_name, '-') }}
           make_latest: ${{ !contains(github.ref_name, '-') }}
           body: |
-            ## VISION ${{ github.ref_name }}
-
-            ### Beta testing: Watch Party
-            Join by code from the Home profile menu under **Watch Party**. To host, open a video and select **More > Watch Party**. Guest playback continues locally when the host ends the party; drift is corrected gradually to avoid repeated seeking. Anonymous sign-in and the Watch Party SQL setup are required. Install this APK manually; beta releases are excluded from the in-app stable updater.
-
-            Native Android YouTube client built with Jetpack Compose, Media3 ExoPlayer, Lucide Icons, and on-device NewPipeExtractor.
+            ${{ steps.release_notes.outputs.body }}
 
             ### Downloads
-            - **`VISION-${{ github.ref_name }}.apk`** *(R8-optimized)*
+            - **`VISION-${{ github.ref_name }}.apk`** *(R8-optimized, recommended)*
             - **`VISION-${{ github.ref_name }}-unminified.apk`** *(unminified build for testing)*
 
-            Configure the GitHub release signing secrets before publishing. Without a release keystore, the workflow falls back to Android debug signing and the APK will not update an existing release-signed installation.
-
-            > **OnePlus / OxygenOS tip:** If scrolling feels capped at 60 Hz, check **Settings → Display & brightness → Screen refresh rate → App-specific refresh rate → VISION → 120 Hz**.
-
-            ### Highlights
-            - **Fullscreen pinch-to-zoom:** Pinch out in fullscreen to zoom the video to fill, or pinch in to return to Original (`Fit`), with elastic video-only scaling and controls staying fixed.
-            - **Balanced fullscreen layout:** Symmetric horizontal display-cutout insets and evenly balanced top/bottom control spacing in landscape mode.
-            - **Edge-to-edge portrait video (optional):** Toggle under **Settings → Playback** to slide the uncropped `16:9` portrait player behind the status bar while keeping controls cleanly below the cutout.
-            - **UI polish:** Centered and padded empty-state messages across Search, Library, and Playlist screens.
+            <sub>Both APKs share the same release key and update in place. OxygenOS tip: if scrolling feels capped at 60 Hz, set VISION to 120 Hz under Display &rarr; Screen refresh rate.</sub>
