@@ -67,8 +67,7 @@ Signed APKs are published on [GitHub Releases](https://github.com/aniirudhhh/vis
 | `VISION-vX.Y.Z.apk` | ~5 MB | Recommended. R8-optimized for fast installs and in-app updates. |
 | `VISION-vX.Y.Z-unminified.apk` | ~20 MB | Unminified release build for testing and comparison. |
 
-In-app updates run automatically from v0.1.9 onward (Settings &rarr; About &rarr; Check for updates).  
-<sub>OxygenOS tip: if scrolling stays at 60 Hz, set VISION to 120 Hz under Display &rarr; Screen refresh rate &rarr; App-specific refresh rate.</sub>
+In-app updates run automatically from v0.1.9 onward (Settings &rarr; About &rarr; Check for updates).
 
 <br />
 
