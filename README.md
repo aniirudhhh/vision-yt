@@ -132,7 +132,7 @@ In-app updates run automatically from v0.1.9 onward (Settings &rarr; About &rarr
 <br />
 
 - In-app GitHub Releases updater with 12-hour cooldown, manual check, SHA-256 verification, and version skip.
-- Nuvio-inspired AMOLED pure black theme with 8 accent presets, JetBrains Sans, and Hugeicons.
+- Nuvio-inspired AMOLED pure black theme with 8 accent presets, JetBrains Sans, Roboto Condensed player titles, and Lucide Icons.
 - Client rotation across VISIONOS, ANDROID_VR, IOS, ANDROID, TVHTML5_SIMPLY, TVHTML5_SIMPLY_EMBEDDED_PLAYER, and WEB_EMBEDDED_PLAYER.
 - Fail-fast HTTP 403/410/416 recovery, proactive stream pre-warming, and a mid-playback stall watchdog.
 
@@ -155,7 +155,7 @@ In-app updates run automatically from v0.1.9 onward (Settings &rarr; About &rarr
 
 | Layer | Libraries |
 | --- | --- |
-| UI &amp; Typography | Kotlin, Jetpack Compose, Material 3, Haze, Hugeicons, JetBrains Sans |
+| UI &amp; Typography | Kotlin, Jetpack Compose, Material 3, Haze, Lucide Icons, JetBrains Sans, Roboto Condensed |
 | Playback | AndroidX Media3 1.9.2 (ExoPlayer, DASH, HLS, OkHttp DataSource, Session, UI) |
 | Extraction &amp; Data | NewPipeExtractor 894ae97, OkHttp 5, Coil 3, kotlinx.serialization, Coroutines |
 | Services | SponsorBlock (hashed prefix), LRCLIB (synced lyrics), GitHub Releases API |
@@ -178,7 +178,7 @@ Use `-PdisableMinify=true` for an unminified build. Output: `app/build/outputs/a
 
 ## Credits
 
-Recommendations inspired by [Flow Android Client](https://github.com/Flow-Tube/Flow) (`FlowNeuroEngine`) &middot; UI language inspired by [NuvioMobile](https://github.com/NuvioMedia/NuvioMobile) &middot; Icons by [Hugeicons](https://hugeicons.com/) &middot; Lyrics by [LRCLIB](https://lrclib.net/) &middot; Segments by [SponsorBlock](https://sponsor.ajay.app/).
+Recommendations inspired by [Flow Android Client](https://github.com/Flow-Tube/Flow) (`FlowNeuroEngine`) &middot; UI language inspired by [NuvioMobile](https://github.com/NuvioMedia/NuvioMobile) &middot; Icons by [Lucide](https://lucide.dev/) &middot; Lyrics by [LRCLIB](https://lrclib.net/) &middot; Segments by [SponsorBlock](https://sponsor.ajay.app/) &middot; Built with assistance from [Google Antigravity](https://antigravity.google/).
 
 <br />
 
