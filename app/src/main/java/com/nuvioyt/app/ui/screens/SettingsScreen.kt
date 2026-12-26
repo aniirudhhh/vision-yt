@@ -768,10 +768,19 @@ private fun PlaybackSubPage(settings: AppSettings) {
                 SettingsDividerFull()
                 SettingsSwitchRow(
                     title = "Ambient mode",
-                    description = "Soft blurred thumbnail glow behind the portrait player",
+                    description = "Live edge-matched color glow behind the portrait player",
                     checked = settings.ambientMode,
                     onCheckedChange = { enabled ->
                         AppSettingsStore.update { it.copy(ambientMode = enabled) }
+                    },
+                )
+                SettingsDividerFull()
+                SettingsSwitchRow(
+                    title = "Edge-to-edge portrait video",
+                    description = "Extend video behind the status bar",
+                    checked = settings.immersivePortraitVideo,
+                    onCheckedChange = { enabled ->
+                        AppSettingsStore.update { it.copy(immersivePortraitVideo = enabled) }
                     },
                 )
                 SettingsDividerFull()

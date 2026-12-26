@@ -44,6 +44,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
@@ -278,13 +279,14 @@ fun PlaylistScreen(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(vertical = 48.dp),
+                            .padding(horizontal = 32.dp, vertical = 48.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
                             text = "No videos yet. Tap Save or ⋮ on any video to add it here.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = palette.textMuted,
+                            textAlign = TextAlign.Center,
                         )
                     }
                 }

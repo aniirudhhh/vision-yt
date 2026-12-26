@@ -66,6 +66,7 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -530,6 +531,7 @@ fun SearchScreen(
                             color = NuvioTextMuted,
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Medium,
+                            textAlign = TextAlign.Center,
                         )
                     }
                 }
@@ -651,7 +653,8 @@ fun SearchScreen(
                                 .padding(horizontal = 16.dp, vertical = 24.dp)
                                 .clip(RoundedCornerShape(16.dp))
                                 .background(NuvioSurfaceCard)
-                                .padding(20.dp),
+                                .padding(horizontal = 24.dp, vertical = 24.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             Text(
@@ -659,11 +662,13 @@ fun SearchScreen(
                                 color = NuvioTextPrimary,
                                 fontSize = 17.sp,
                                 fontWeight = FontWeight.SemiBold,
+                                textAlign = TextAlign.Center,
                             )
                             Text(
                                 text = "Try another keyword or filter.",
                                 color = NuvioTextMuted,
                                 fontSize = 14.sp,
+                                textAlign = TextAlign.Center,
                             )
                         }
                     }

@@ -48,6 +48,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
@@ -351,7 +352,10 @@ fun LibraryScreen(
                             text = "This playlist is empty",
                             style = MaterialTheme.typography.bodyMedium,
                             color = palette.textMuted,
-                            modifier = Modifier.align(Alignment.Center),
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .padding(horizontal = 32.dp),
                         )
                     } else {
                         LazyColumn(
@@ -418,7 +422,9 @@ fun LibraryScreen(
                 tab == 4 -> {
                     if (profile.playlists.isEmpty()) {
                         Column(
-                            modifier = Modifier.align(Alignment.Center),
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .padding(horizontal = 32.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
@@ -426,6 +432,7 @@ fun LibraryScreen(
                                 text = "No local playlists yet",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = palette.textMuted,
+                                textAlign = TextAlign.Center,
                             )
                             Button(
                                 onClick = { showCreatePlaylist = true },
@@ -464,7 +471,10 @@ fun LibraryScreen(
                             text = "No offline downloads yet",
                             style = MaterialTheme.typography.bodyMedium,
                             color = palette.textMuted,
-                            modifier = Modifier.align(Alignment.Center),
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .padding(horizontal = 32.dp),
                         )
                     } else {
                         LazyColumn(
@@ -499,7 +509,10 @@ fun LibraryScreen(
                         },
                         style = MaterialTheme.typography.bodyMedium,
                         color = palette.textMuted,
-                        modifier = Modifier.align(Alignment.Center),
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .padding(horizontal = 32.dp),
                     )
                 }
 

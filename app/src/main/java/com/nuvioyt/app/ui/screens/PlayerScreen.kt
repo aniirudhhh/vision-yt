@@ -42,6 +42,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -113,6 +114,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -121,6 +123,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.text.ClickableText
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.sp
@@ -252,9 +255,12 @@ fun PlayerScreen(
     val expandAnim = remember { Animatable(if (host.isMinimized) 0f else 0f) }
     val fullscreenPushUpAnim = remember { Animatable(0f) }
     val fullscreenPullDownAnim = remember { Animatable(0f) }
+    val fullscreenPinchScale = remember { Animatable(1f) }
+    val view = LocalView.current
     LaunchedEffect(isLandscape) {
         fullscreenPushUpAnim.snapTo(0f)
         fullscreenPullDownAnim.snapTo(0f)
+        fullscreenPinchScale.snapTo(1f)
     }
     // Draggable mini-player extra offset (snaps cleanly to left/right edge)
     val miniDockRight = remember { mutableStateOf(true) }
@@ -749,12 +755,55 @@ fun PlayerScreen(
 
                         var totalDx = 0f
                         var totalDy = 0f
+                        var pinchFactor = 1f
+                        var pinchCommitted: Boolean? = null
                         var mode = 0
                         val basePos = latestPositionMs.value
                         var previewPos = basePos
 
                         while (true) {
                             val event = awaitPointerEvent()
+                            val pressedChanges = event.changes.filter { it.pressed }
+                            if (pressedChanges.isEmpty()) break
+
+                            // Two-finger YouTube-style pinch-to-zoom (Fit <-> Zoom to fill)
+                            if (pressedChanges.size >= 2 && !latestIsLocked.value && !holdSpeedActive) {
+                                mode = 5
+                                val zoomDelta = event.calculateZoom()
+                                if (zoomDelta != 1f) {
+                                    pinchFactor = (pinchFactor * zoomDelta).coerceIn(0.75f, 1.6f)
+                                    val visualScale = pinchFactor.coerceIn(0.90f, 1.24f)
+                                    scope.launch { fullscreenPinchScale.snapTo(visualScale) }
+                                    if (pinchFactor >= 1.12f && resizeMode != NuvioResizeMode.Zoom) {
+                                        if (pinchCommitted != true) {
+                                            pinchCommitted = true
+                                            runCatching {
+                                                view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                                            }
+                                            gestureFeedback = NuvioGestureFeedback.TextFeedback(message = "Zoom to fill")
+                                            feedbackTick++
+                                        }
+                                    } else if (pinchFactor <= 0.88f && resizeMode != NuvioResizeMode.Fit) {
+                                        if (pinchCommitted != false) {
+                                            pinchCommitted = false
+                                            runCatching {
+                                                view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                                            }
+                                            gestureFeedback = NuvioGestureFeedback.TextFeedback(message = "Original")
+                                            feedbackTick++
+                                        }
+                                    }
+                                }
+                                event.changes.forEach { it.consume() }
+                                continue
+                            }
+
+                            if (mode == 5) {
+                                // Ignore remaining single-finger lift after a pinch gesture
+                                event.changes.forEach { it.consume() }
+                                continue
+                            }
+
                             val change = event.changes.firstOrNull { it.id == down.id } ?: break
                             if (!change.pressed) break
                             val delta = change.position - change.previousPosition
@@ -816,6 +865,25 @@ fun PlayerScreen(
                             change.consume()
                         }
                         if (mode == 1 && !holdSpeedActive) host.seekTo(previewPos)
+                        if (mode == 5) {
+                            when (pinchCommitted) {
+                                true -> {
+                                    resizeMode = NuvioResizeMode.Zoom
+                                    showTransientFeedback(NuvioGestureFeedback.TextFeedback(message = "Zoom to fill"))
+                                }
+                                false -> {
+                                    resizeMode = NuvioResizeMode.Fit
+                                    showTransientFeedback(NuvioGestureFeedback.TextFeedback(message = "Original"))
+                                }
+                                null -> Unit
+                            }
+                            scope.launch {
+                                fullscreenPinchScale.animateTo(
+                                    1f,
+                                    spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow),
+                                )
+                            }
+                        }
                         if (mode == 4) {
                             if (totalDy >= h * 0.16f) {
                                 scope.launch {
@@ -837,9 +905,23 @@ fun PlayerScreen(
                     }
                 },
             ) {
-            sharedPlayerView()
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clipToBounds()
+                    .graphicsLayer {
+                        val pinch = fullscreenPinchScale.value.coerceIn(0.88f, 1.35f)
+                        scaleX = pinch
+                        scaleY = pinch
+                    },
+            ) {
+                sharedPlayerView()
+            }
             NuvioPlayerGestureOverlay(feedback = gestureFeedback, horizontalPadding = 20.dp)
-            val safeMod = Modifier.windowInsetsPadding(WindowInsets.displayCutout)
+            val cutoutLeft = with(density) { WindowInsets.displayCutout.getLeft(this, LayoutDirection.Ltr).toDp() }
+            val cutoutRight = with(density) { WindowInsets.displayCutout.getRight(this, LayoutDirection.Ltr).toDp() }
+            val balancedCutoutX = maxOf(cutoutLeft, cutoutRight)
+            val safeMod = Modifier.padding(start = balancedCutoutX, end = balancedCutoutX)
             if (isLocked) {
                 NuvioLockedPlayerOverlay(
                     showOverlay = controlsVisible,
@@ -864,7 +946,7 @@ fun PlayerScreen(
                         onScrubFinished = {},
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
-                            .windowInsetsPadding(WindowInsets.displayCutout),
+                            .padding(start = balancedCutoutX, end = balancedCutoutX),
                     )
                 }
             } else {
@@ -1011,7 +1093,9 @@ fun PlayerScreen(
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val screenW = maxWidth
             val screenH = maxHeight
-            val statusTop = with(density) { WindowInsets.statusBars.getTop(this).toDp() }
+            val rawStatusTop = with(density) { WindowInsets.statusBars.getTop(this).toDp() }
+            val immersiveTop = appSettings.immersivePortraitVideo
+            val statusTop = if (immersiveTop) 0.dp else rawStatusTop
             val navBottom = with(density) { WindowInsets.navigationBars.getBottom(this).toDp() }
 
             val fullVideoW = screenW
@@ -1830,14 +1914,20 @@ fun PlayerScreen(
                     ) {
                         NuvioPlayerGestureOverlay(feedback = gestureFeedback, horizontalPadding = 10.dp)
                         if (isLocked) {
-                            NuvioLockedPlayerOverlay(
-                                showOverlay = controlsVisible,
-                                onUnlock = {
-                                    isLocked = false
-                                    controlsVisible = true
-                                    bumpInteraction()
-                                },
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .then(if (immersiveTop) Modifier.padding(top = rawStatusTop) else Modifier),
+                            ) {
+                                NuvioLockedPlayerOverlay(
+                                    showOverlay = controlsVisible,
+                                    onUnlock = {
+                                        isLocked = false
+                                        controlsVisible = true
+                                        bumpInteraction()
+                                    },
+                                )
+                            }
                         } else {
                             NuvioPlayerControlsShell(
                                 title = host.bundle?.title ?: currentItem.title,
@@ -1889,6 +1979,7 @@ fun PlayerScreen(
                                 onScrubFinished = { pos -> host.seekTo(pos); scrubPosMs = null; bumpInteraction() },
                                 showTimeline = false,
                                 horizontalPadding = 12.dp,
+                                contentSafeModifier = if (immersiveTop) Modifier.padding(top = rawStatusTop) else Modifier,
                             )
                         }
 

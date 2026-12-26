@@ -114,7 +114,7 @@ jobs:
             > **OnePlus / OxygenOS tip:** If scrolling feels capped at 60 Hz, check **Settings → Display & brightness → Screen refresh rate → App-specific refresh rate → VISION → 120 Hz**.
 
             ### Highlights
-            - **Zero-login onboarding & smarter Home:** Added a clean monochrome Welcome + one-time Topic Picker (`Settings → Home & Feed → Interests`), stable cold-launch Home caching with a non-shifting **"New videos"** pill, and a parallel `/next` related-graph lane blended right into `For You`.
-            - **Lucide icon migration & UI polish:** Migrated the full app icon system to Lucide Icons, updated player titles to single-line **Roboto Condensed**, added synced monochrome shimmer skeletons across feeds and panels, and refined Watch Party into a crisp solid surface with in-sheet horizontal page transitions.
-            - **Player, Lyrics & Ambient Mode:** Added true multi-representation **Auto ABR DASH** (with mobile `720p` cap & safer `LoadControl`) to cut buffering, fixed post-update/fast-reopen playback and miniplayer regressions, upgraded Ambient Mode to a calm 6-zone edge-hugging aura, added slide-up/down animations for full-space Lyrics and Description panels, and hardened LRCLIB lyrics matching (with multi-timestamp LRC parsing).
-            - **Watch Party reliability:** Hardened state snapshot merging, explicit guest play control, host-detach cleanup, copyable room codes, and unread chat counts.
+            - **Fullscreen pinch-to-zoom:** Pinch out in fullscreen to zoom the video to fill, or pinch in to return to Original (`Fit`), with elastic video-only scaling and controls staying fixed.
+            - **Balanced fullscreen layout:** Symmetric horizontal display-cutout insets and evenly balanced top/bottom control spacing in landscape mode.
+            - **Edge-to-edge portrait video (optional):** Toggle under **Settings → Playback** to slide the uncropped `16:9` portrait player behind the status bar while keeping controls cleanly below the cutout.
+            - **UI polish:** Centered and padded empty-state messages across Search, Library, and Playlist screens.

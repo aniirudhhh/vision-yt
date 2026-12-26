@@ -109,6 +109,7 @@ import com.nuvioyt.app.ui.nuvio.theme.nuvioPalette
 import com.nuvioyt.app.ui.screens.ChannelScreen
 import com.nuvioyt.app.ui.screens.HomeScreen
 import com.nuvioyt.app.ui.screens.LibraryScreen
+import com.nuvioyt.app.ui.screens.NewYearRevealScreen
 import com.nuvioyt.app.ui.screens.PlayerScreen
 import com.nuvioyt.app.ui.screens.PlaylistScreen
 import com.nuvioyt.app.ui.screens.SearchScreen
@@ -117,6 +118,7 @@ import com.nuvioyt.app.ui.screens.SubscriptionsScreen
 import com.nuvioyt.app.ui.screens.TopicPickerScreen
 import com.nuvioyt.app.ui.screens.WatchPartySheet
 import com.nuvioyt.app.ui.screens.YouTubeLoginScreen
+import com.nuvioyt.app.ui.screens.resolveNewYearGreetingYear
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
 import kotlinx.coroutines.delay
@@ -199,6 +201,8 @@ private fun NuvioYTAppRoot(isInPip: Boolean) {
     val ytStatus by YouTubeCookieStore.lastStatus.collectAsState()
     val appSettings by AppSettingsStore.state.collectAsState()
     var showTopicPicker by remember { mutableStateOf(false) }
+    var showNewYearReveal by remember { mutableStateOf(false) }
+    var newYearDisplayYear by remember { mutableIntStateOf(resolveNewYearGreetingYear() ?: (java.time.LocalDate.now().year + 1)) }
     var feeds by remember { mutableStateOf<TasteStore.FeedData?>(null) }
     var pendingFreshFeed by remember { mutableStateOf<TasteStore.FeedData?>(null) }
     var feedRequestVersion by remember { mutableIntStateOf(0) }
@@ -299,16 +303,23 @@ private fun NuvioYTAppRoot(isInPip: Boolean) {
         if (isBrandNewZeroLoginUser) {
             isLoadingFeeds = false
             showTopicPicker = true
-        } else if (cached != null) {
-            // Render the cached Home snapshot immediately and never overwrite visible items on launch.
-            InnerTubeFeedClient.restoreHomeChips(cached.homeChips)
-            feeds = cached
-            isLoadingFeeds = false
-            if (TasteStore.isFeedCacheStale(cached) && NetworkMonitor.isOnline.value) {
-                checkForStaleFeedUpdate()
-            }
         } else {
-            loadFeeds(isRefresh = false)
+            val greetingYear = runCatching { resolveNewYearGreetingYear() }.getOrNull()
+            if (greetingYear != null && AppSettingsStore.current.lastGreetingYear < greetingYear) {
+                newYearDisplayYear = greetingYear
+                showNewYearReveal = true
+            }
+            if (cached != null) {
+                // Render the cached Home snapshot immediately and never overwrite visible items on launch.
+                InnerTubeFeedClient.restoreHomeChips(cached.homeChips)
+                feeds = cached
+                isLoadingFeeds = false
+                if (TasteStore.isFeedCacheStale(cached) && NetworkMonitor.isOnline.value) {
+                    checkForStaleFeedUpdate()
+                }
+            } else {
+                loadFeeds(isRefresh = false)
+            }
         }
         if (!playerHost.hasActiveVideo) {
             TasteStore.profile.continueWatching?.let { item ->
@@ -963,6 +974,16 @@ private fun NuvioYTAppRoot(isInPip: Boolean) {
                     AppSettingsStore.update { it.copy(onboardingCompleted = true) }
                     showTopicPicker = false
                     loadFeeds(isRefresh = true)
+                },
+            )
+        }
+
+        if (showNewYearReveal && isTasteStoreInitialized && !isInPip) {
+            NewYearRevealScreen(
+                targetYear = newYearDisplayYear,
+                onDismiss = {
+                    AppSettingsStore.update { it.copy(lastGreetingYear = newYearDisplayYear) }
+                    showNewYearReveal = false
                 },
             )
         }

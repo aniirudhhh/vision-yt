@@ -249,7 +249,7 @@ internal fun NuvioPlayerControlsShell(
                     .fillMaxWidth()
                     .padding(
                         horizontal = if (isFullscreen) horizontalPadding else 6.dp,
-                        vertical = if (isFullscreen) 10.dp else 2.dp,
+                        vertical = if (isFullscreen) 12.dp else 2.dp,
                     ),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -447,7 +447,7 @@ internal fun NuvioPlayerControlsShell(
                     .padding(
                         start = horizontalPadding,
                         end = horizontalPadding,
-                        bottom = if (isFullscreen) 10.dp else if (showTimeline) 4.dp else 8.dp,
+                        bottom = if (isFullscreen) 16.dp else if (showTimeline) 4.dp else 8.dp,
                     ),
             ) {
                 val runtimeLabel: @Composable () -> Unit = {
