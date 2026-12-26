@@ -43,6 +43,7 @@ import com.nuvioyt.app.data.TasteStore
 import com.nuvioyt.app.data.VideoItem
 import com.nuvioyt.app.ui.nuvio.components.NuvioFloatingBottomSheet
 import com.nuvioyt.app.ui.nuvio.components.NuvioSheetDivider
+import com.nuvioyt.app.ui.nuvio.components.NuvioSheetPageHeader
 import com.nuvioyt.app.ui.nuvio.theme.NuvioRadius
 import com.nuvioyt.app.ui.nuvio.theme.nuvioPalette
 
@@ -53,21 +54,72 @@ fun SaveToPlaylistSheet(
     video: VideoItem,
     onDismiss: () -> Unit,
 ) {
+    NuvioFloatingBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    ) {
+        SaveToPlaylistSheetContent(
+            video = video,
+            onDismiss = onDismiss,
+            onBack = null,
+        )
+    }
+}
+
+@Composable
+fun SaveToPlaylistSheetContent(
+    video: VideoItem,
+    onDismiss: () -> Unit,
+    onBack: (() -> Unit)? = null,
+) {
     val palette = MaterialTheme.nuvioPalette
     val profile by TasteStore.profileFlow.collectAsState()
     var creating by remember { mutableStateOf(profile.playlists.isEmpty()) }
     var newName by remember { mutableStateOf("") }
 
-    NuvioFloatingBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 18.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 18.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
+        if (onBack != null) {
+            NuvioSheetPageHeader(
+                title = "Save to playlist",
+                onBack = onBack,
+                modifier = Modifier.padding(horizontal = 0.dp),
+                trailing = {
+                    if (!creating) {
+                        Surface(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .clickable { creating = true },
+                            shape = RoundedCornerShape(999.dp),
+                            color = palette.surface,
+                            border = BorderStroke(0.5.dp, palette.borderStrong),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(
+                                    imageVector = VisionIcons.Plus,
+                                    contentDescription = null,
+                                    tint = palette.textPrimary,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                                Text(
+                                    text = "New",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = palette.textPrimary,
+                                )
+                            }
+                        }
+                    }
+                },
+            )
+        } else {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -107,6 +159,7 @@ fun SaveToPlaylistSheet(
                     }
                 }
             }
+        }
 
             if (creating) {
                 OutlinedTextField(
@@ -229,6 +282,5 @@ fun SaveToPlaylistSheet(
             }
 
             Spacer(Modifier.height(2.dp))
-        }
     }
 }

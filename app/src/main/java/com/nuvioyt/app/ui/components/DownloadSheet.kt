@@ -47,6 +47,7 @@ import com.nuvioyt.app.data.StreamBundle
 import com.nuvioyt.app.data.VideoItem
 import com.nuvioyt.app.ui.nuvio.components.NuvioFloatingBottomSheet
 import com.nuvioyt.app.ui.nuvio.components.NuvioSheetDivider
+import com.nuvioyt.app.ui.nuvio.components.NuvioSheetPageHeader
 import com.nuvioyt.app.ui.nuvio.theme.NuvioRadius
 import com.nuvioyt.app.ui.nuvio.theme.nuvioPalette
 
@@ -56,6 +57,26 @@ fun DownloadQualitySheet(
     video: VideoItem,
     bundle: StreamBundle?,
     onDismiss: () -> Unit,
+) {
+    NuvioFloatingBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    ) {
+        DownloadQualitySheetContent(
+            video = video,
+            bundle = bundle,
+            onDismiss = onDismiss,
+            onBack = null,
+        )
+    }
+}
+
+@Composable
+fun DownloadQualitySheetContent(
+    video: VideoItem,
+    bundle: StreamBundle?,
+    onDismiss: () -> Unit,
+    onBack: (() -> Unit)? = null,
 ) {
     val palette = MaterialTheme.nuvioPalette
     val completedList by DownloadStore.completed.collectAsState()
@@ -67,17 +88,20 @@ fun DownloadQualitySheet(
     val qualities = bundle?.qualities.orEmpty()
     val audioSource = qualities.firstOrNull { it.audioUrl != null } ?: qualities.firstOrNull()
 
-    NuvioFloatingBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 18.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 18.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            // Header with thumbnail & title
+        if (onBack != null) {
+            NuvioSheetPageHeader(
+                title = "Download",
+                onBack = onBack,
+                modifier = Modifier.padding(horizontal = 0.dp),
+            )
+        }
+        // Header with thumbnail & title
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -327,7 +351,6 @@ fun DownloadQualitySheet(
                 }
             }
             Spacer(Modifier.height(2.dp))
-        }
     }
 }
 

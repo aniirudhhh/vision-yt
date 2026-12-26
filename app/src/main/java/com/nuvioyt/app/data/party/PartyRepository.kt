@@ -42,6 +42,8 @@ object PartyRepository {
     private var chatRefreshJob: Job? = null
     private var serverClockOffsetMs = 0L
     private var serverClockInitialized = false
+    private var lastObservedPlayWhenReady: Boolean? = null
+    private var lastObservedVideoId: String? = null
     private var lastAuthoritativeRefreshAtMs = Long.MIN_VALUE
     private var lastChatRefreshAtMs = Long.MIN_VALUE
     private var lastGuestSeekAtElapsedMs = Long.MIN_VALUE
@@ -174,12 +176,31 @@ object PartyRepository {
         }
     }
 
+    /** Detaches a disposed [PlayerHost] so Watch Party never leaks its player listener. */
+    fun detachHost(host: PlayerHost) {
+        if (activeHost === host) {
+            removePlayerListener()
+            activeHost = null
+            lastObservedPlayWhenReady = null
+            lastObservedVideoId = null
+        }
+    }
+
     private fun installPlayerListener(host: PlayerHost) {
         removePlayerListener()
+        lastObservedPlayWhenReady = host.exoPlayer.playWhenReady
+        lastObservedVideoId = host.currentItem?.id
         val listener = object : Player.Listener {
-            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) = schedulePublish()
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (lastObservedPlayWhenReady != playWhenReady) {
+                    lastObservedPlayWhenReady = playWhenReady
+                    schedulePublish()
+                }
+            }
 
-            override fun onIsPlayingChanged(isPlaying: Boolean) = schedulePublish()
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                if (playbackState == Player.STATE_ENDED) schedulePublish()
+            }
 
             override fun onPlaybackParametersChanged(playbackParameters: PlaybackParameters) =
                 schedulePublish()
@@ -192,8 +213,13 @@ object PartyRepository {
                 if (reason != Player.DISCONTINUITY_REASON_AUTO_TRANSITION) schedulePublish()
             }
 
-            override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) =
-                schedulePublish()
+            override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) {
+                val id = host.currentItem?.id
+                if (id != null && id != lastObservedVideoId) {
+                    lastObservedVideoId = id
+                    schedulePublish()
+                }
+            }
         }
         playerListener = listener
         host.exoPlayer.addListener(listener)
@@ -390,27 +416,20 @@ object PartyRepository {
     private fun mergeChatMessages(
         existing: List<PartyChatMessage>,
         incoming: List<PartyChatMessage>,
-    ): List<PartyChatMessage> =
-        (existing + incoming)
-            .distinctBy { it.id }
-            .sortedBy { it.createdAtMs }
-            .takeLast(MAX_CHAT_MESSAGES)
+    ): List<PartyChatMessage> = mergePartyChatMessages(existing, incoming)
 
     private fun acceptSnapshot(snapshot: PartySnapshot) {
         val incoming = snapshot.party ?: return
-        val current = _state.value.session ?: return
-        if (incoming.id != current.room.id || incoming.seq < current.room.seq) return
-        if (incoming.seq > current.room.seq) {
-            snapshot.serverTimeMs?.let(::observeServerClock)
+        var shouldObserveClock = false
+        _state.update { state ->
+            val current = state.session ?: return@update state
+            if (incoming.id == current.room.id && incoming.seq > current.room.seq) {
+                shouldObserveClock = true
+            }
+            applyPartySnapshot(state, snapshot)
         }
-        _state.update {
-            it.copy(
-                session = current.copy(
-                    room = incoming,
-                    members = snapshot.members,
-                ),
-                error = null,
-            )
+        if (shouldObserveClock) {
+            snapshot.serverTimeMs?.let(::observeServerClock)
         }
     }
 
@@ -455,7 +474,7 @@ object PartyRepository {
         if (room.paused) {
             if (player.playWhenReady) player.pause()
         } else if (!player.playWhenReady) {
-            host.togglePlayback()
+            player.play()
         }
         if (host.isLoadingStream || player.playbackState != Player.STATE_READY ||
             (!room.paused && !player.isPlaying)
@@ -488,12 +507,8 @@ object PartyRepository {
         }
     }
 
-    private fun expectedPosition(room: PartyRoom): Long {
-        if (room.paused) return room.positionMs
-        val serverNow = SystemClock.elapsedRealtime() + serverClockOffsetMs
-        val elapsed = (serverNow - room.stateAtMs).coerceAtLeast(0L)
-        return room.positionMs + (elapsed * room.rate).toLong()
-    }
+    private fun expectedPosition(room: PartyRoom): Long =
+        expectedPartyPositionMs(room, SystemClock.elapsedRealtime() + serverClockOffsetMs)
 
     private fun setSpeedIfChanged(host: PlayerHost, speed: Float) {
         if (kotlin.math.abs(host.exoPlayer.playbackParameters.speed - speed) > RATE_EPSILON) {
@@ -519,6 +534,8 @@ object PartyRepository {
         }
         removePlayerListener()
         activeHost = null
+        lastObservedPlayWhenReady = null
+        lastObservedVideoId = null
         serverClockOffsetMs = 0L
         serverClockInitialized = false
         lastAuthoritativeRefreshAtMs = Long.MIN_VALUE
@@ -564,27 +581,14 @@ object PartyRepository {
         }
     }
 
-    private fun validateName(displayName: String): String {
-        val name = displayName.trim().filterNot(Char::isISOControl)
-        if (name.length !in 1..MAX_NAME_LENGTH) {
-            throw PartyException("invalid_name")
-        }
-        return name
-    }
+    private fun validateName(displayName: String): String = validatePartyName(displayName)
 
-    private fun validateVideo(video: VideoItem) {
-        if (video.isLive || video.id.length != YOUTUBE_ID_LENGTH ||
-            !video.id.matches(Regex("^[A-Za-z0-9_-]{11}$"))
-        ) {
-            throw PartyException("invalid_video")
-        }
-    }
+    private fun validateVideo(video: VideoItem) = validatePartyVideo(video)
 
     private fun encodeSnapshot(snapshot: PartySnapshot): JsonObject =
         PartyApi.json.encodeToJsonElement(PartySnapshot.serializer(), snapshot).jsonObject
 
     private const val PARTY_CODE_LENGTH = 6
-    private const val MAX_NAME_LENGTH = 24
     private const val YOUTUBE_ID_LENGTH = 11
     private const val HEARTBEAT_INTERVAL_MS = 25_000L
     private const val SYNC_INTERVAL_MS = 500L
@@ -595,6 +599,66 @@ object PartyRepository {
     private const val CLOCK_OFFSET_SMOOTHING = 0.15
     private const val RATE_EPSILON = 0.01f
     private const val MAX_CHAT_MESSAGE_LENGTH = 500
-    private const val MAX_CHAT_MESSAGES = 100
     private val TERMINAL_PARTY_ERRORS = setOf("party_not_found", "party_ended", "not_member")
+}
+
+internal const val PARTY_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+internal const val MAX_PARTY_NAME_LENGTH = 24
+internal const val MAX_PARTY_CHAT_MESSAGES = 100
+
+/** Filters and uppercases user input to characters allowed by the Watch Party room code alphabet. */
+internal fun normalizePartyRoomCode(raw: String): String =
+    raw.uppercase(Locale.ROOT)
+        .filter { it in PARTY_CODE_ALPHABET }
+        .take(6)
+
+internal fun validatePartyName(displayName: String): String {
+    val name = displayName.trim().filterNot(Char::isISOControl)
+    if (name.length !in 1..MAX_PARTY_NAME_LENGTH) {
+        throw PartyException("invalid_name")
+    }
+    return name
+}
+
+internal fun validatePartyVideo(video: VideoItem) {
+    if (video.isLive || video.id.length != 11 ||
+        !video.id.matches(Regex("^[A-Za-z0-9_-]{11}$"))
+    ) {
+        throw PartyException("invalid_video")
+    }
+}
+
+internal fun mergePartyChatMessages(
+    existing: List<PartyChatMessage>,
+    incoming: List<PartyChatMessage>,
+): List<PartyChatMessage> =
+    (existing + incoming)
+        .distinctBy { it.id }
+        .sortedWith(compareBy<PartyChatMessage> { it.createdAtMs }.thenBy { it.id })
+        .takeLast(MAX_PARTY_CHAT_MESSAGES)
+
+/**
+ * Atomically merges a newer or equal-sequence snapshot while preserving the current
+ * realtime [PartySession.connected] status (prevents concurrent disconnect clobbering).
+ */
+internal fun applyPartySnapshot(
+    state: PartyUiState,
+    snapshot: PartySnapshot,
+): PartyUiState {
+    val incoming = snapshot.party ?: return state
+    val current = state.session ?: return state
+    if (incoming.id != current.room.id || incoming.seq < current.room.seq) return state
+    return state.copy(
+        session = current.copy(
+            room = incoming,
+            members = snapshot.members,
+        ),
+        error = null,
+    )
+}
+
+internal fun expectedPartyPositionMs(room: PartyRoom, serverNowMs: Long): Long {
+    if (room.paused) return room.positionMs
+    val elapsed = (serverNowMs - room.stateAtMs).coerceAtLeast(0L)
+    return room.positionMs + (elapsed * room.rate).toLong()
 }

@@ -84,6 +84,8 @@ data class AppSettings(
     val showChannelAvatars: Boolean = true,
     // Home & Feed
     val defaultHomeTab: String = "For You",
+    val onboardingCompleted: Boolean = false,
+    val preferredTopics: List<String> = emptyList(),
     val collapseHeaderOnScroll: Boolean = true,
     val useCookieFeed: Boolean = true,
     val useSquareMusicHero: Boolean = true,

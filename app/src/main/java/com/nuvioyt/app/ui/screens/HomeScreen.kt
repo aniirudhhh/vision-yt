@@ -93,6 +93,8 @@ import com.nuvioyt.app.data.YouTubeMusicArt
 import com.nuvioyt.app.player.FeedAutoplayPolicy
 import com.nuvioyt.app.player.FeedPreviewController
 import com.nuvioyt.app.player.VisibleFeedCard
+import com.nuvioyt.app.ui.components.SkeletonHomeFeed
+import com.nuvioyt.app.ui.components.SkeletonVideoFeedList
 import com.nuvioyt.app.ui.components.SmartCropResult
 import com.nuvioyt.app.ui.components.SmartThumbnailAnalyzer
 import com.nuvioyt.app.ui.components.VideoFeedCard
@@ -192,39 +194,42 @@ fun HomeScreen(
         feeds?.forYou.orEmpty()
     }
 
-    // Resolve the top 1:1 music cover only when the feed's lead video actually changes
-    // (never re-runs or swaps artwork when navigating back to Home).
-    val leadVideoId = videos.firstOrNull()?.id
-    var resolvedHero by remember(leadVideoId, settings.useSquareMusicHero) {
-        mutableStateOf<Pair<VideoItem, String?>?>(videos.firstOrNull()?.let { it to null })
+    // Hero is locked inside FeedData before commit so launch never swaps the hero or shifts cards.
+    val stableHero = remember(feeds, settings.useSquareMusicHero) {
+        TasteStore.resolveStableHero(feeds, settings.useSquareMusicHero)
     }
-    LaunchedEffect(leadVideoId, settings.useSquareMusicHero) {
-        if (videos.isNotEmpty() && settings.useSquareMusicHero) {
-            resolvedHero = YouTubeMusicArt.resolveHero(videos)
-        } else {
-            resolvedHero = videos.firstOrNull()?.let { it to null }
+    val heroVideo = stableHero?.first
+    var fallbackSquareArt by remember(heroVideo?.id, settings.useSquareMusicHero, feeds?.heroVideoId, feeds?.heroSquareArtUrl) {
+        mutableStateOf<String?>(null)
+    }
+    LaunchedEffect(heroVideo?.id, settings.useSquareMusicHero, feeds?.heroVideoId, feeds?.heroSquareArtUrl) {
+        val currentHero = heroVideo ?: return@LaunchedEffect
+        val needsUpgrade = settings.useSquareMusicHero &&
+            feeds?.heroVideoId == null &&
+            feeds?.heroSquareArtUrl == null
+        if (needsUpgrade) {
+            // Upgrade artwork only for the SAME hero video — never swap heroVideo.id mid-launch.
+            fallbackSquareArt = YouTubeMusicArt.findSquareCover(currentHero)
         }
     }
-    val heroVideo = resolvedHero?.first ?: videos.firstOrNull()
-    val heroSquareArt = resolvedHero?.second
-
-    // Dynamic YouTube Home filter pills (fetched directly from FEwhat_to_watch — zero hardcoded pills!)
-    val homeChips by InnerTubeFeedClient.homeChips.collectAsState()
-    var selectedChipId by remember { mutableStateOf<String?>(null) }
-    var chipVideos by remember { mutableStateOf<List<VideoItem>?>(null) }
-    var isLoadingChip by remember { mutableStateOf(false) }
-
-    LaunchedEffect(homeChips) {
-        if (homeChips.isEmpty()) {
-            selectedChipId = null
-            chipVideos = null
-        } else if (selectedChipId == null || homeChips.none { it.id == selectedChipId }) {
-            selectedChipId = homeChips.firstOrNull { it.isAll }?.id ?: homeChips.first().id
-            chipVideos = null
-        }
+    val heroSquareArt = if (settings.useSquareMusicHero) {
+        stableHero?.second ?: fallbackSquareArt
+    } else {
+        null
     }
+
+    // Dynamic YouTube Home filter pills are bound atomically to the committed FeedData snapshot
+    // so background fetches never pop the pill strip in and push cards downward.
+    val homeChips = remember(feeds) { feeds?.homeChips.orEmpty() }
+    var selectedChipId by remember(homeChips) {
+        mutableStateOf(homeChips.firstOrNull { it.isAll }?.id ?: homeChips.firstOrNull()?.id)
+    }
+    var chipVideos by remember(homeChips) { mutableStateOf<List<VideoItem>?>(null) }
+    var isLoadingChip by remember(homeChips) { mutableStateOf(false) }
 
     val activeChip = homeChips.firstOrNull { it.id == selectedChipId }
+        ?: homeChips.firstOrNull { it.isAll }
+        ?: homeChips.firstOrNull()
     var extraFeedVideos by remember(feeds) { mutableStateOf<List<VideoItem>>(emptyList()) }
     var extraChipVideos by remember(activeChip?.id, feeds) { mutableStateOf<List<VideoItem>>(emptyList()) }
     var isLoadingMore by remember(activeChip?.id, feeds) { mutableStateOf(false) }
@@ -415,11 +420,7 @@ fun HomeScreen(
         val heroHeight: Dp = (maxHeight * 0.50f).coerceIn(340.dp, 500.dp)
 
         if (isLoading && videos.isEmpty()) {
-            CircularProgressIndicator(
-                color = palette.accent,
-                strokeWidth = 2.5.dp,
-                modifier = Modifier.align(Alignment.Center).size(28.dp),
-            )
+            SkeletonHomeFeed(heroHeight = heroHeight)
         } else if (videos.isEmpty()) {
             Column(
                 modifier = Modifier.align(Alignment.Center),
@@ -530,16 +531,7 @@ fun HomeScreen(
                     // Clean single vertical feed directly beneath the hero/pills (thumbnail 1, thumbnail 2, ...)
                     if (isLoadingChip && feedVideos.isEmpty()) {
                         item(key = "home_chip_loading") {
-                            Box(
-                                modifier = Modifier.fillMaxWidth().padding(vertical = 40.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                CircularProgressIndicator(
-                                    color = palette.accent,
-                                    strokeWidth = 2.dp,
-                                    modifier = Modifier.size(24.dp),
-                                )
-                            }
+                            SkeletonVideoFeedList(count = 2)
                         }
                     } else if (feedVideos.isEmpty() && activeChip != null && !activeChip.isAll) {
                         item(key = "home_chip_empty") {

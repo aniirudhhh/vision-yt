@@ -77,6 +77,7 @@ import com.nuvioyt.app.data.AppSettingsStore
 import com.nuvioyt.app.data.AppUpdater
 import com.nuvioyt.app.data.ChannelNavRequest
 import com.nuvioyt.app.data.DownloadStore
+import com.nuvioyt.app.data.InnerTubeFeedClient
 import com.nuvioyt.app.data.NetworkMonitor
 import com.nuvioyt.app.data.StreamBundle
 import com.nuvioyt.app.data.TasteStore
@@ -113,6 +114,7 @@ import com.nuvioyt.app.ui.screens.PlaylistScreen
 import com.nuvioyt.app.ui.screens.SearchScreen
 import com.nuvioyt.app.ui.screens.SettingsScreen
 import com.nuvioyt.app.ui.screens.SubscriptionsScreen
+import com.nuvioyt.app.ui.screens.TopicPickerScreen
 import com.nuvioyt.app.ui.screens.WatchPartySheet
 import com.nuvioyt.app.ui.screens.YouTubeLoginScreen
 import dev.chrisbanes.haze.HazeState
@@ -124,6 +126,7 @@ class MainActivity : ComponentActivity() {
     private var isInPipState by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        PlayerBridge.cancelPendingShutdown()
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         setContent {
@@ -194,7 +197,11 @@ private fun NuvioYTAppRoot(isInPip: Boolean) {
     var subscriptionsVersion by remember { mutableIntStateOf(0) }
     val ytConnected by YouTubeCookieStore.isConnected.collectAsState()
     val ytStatus by YouTubeCookieStore.lastStatus.collectAsState()
+    val appSettings by AppSettingsStore.state.collectAsState()
+    var showTopicPicker by remember { mutableStateOf(false) }
     var feeds by remember { mutableStateOf<TasteStore.FeedData?>(null) }
+    var pendingFreshFeed by remember { mutableStateOf<TasteStore.FeedData?>(null) }
+    var feedRequestVersion by remember { mutableIntStateOf(0) }
     var isLoadingFeeds by remember { mutableStateOf(true) }
     var libraryRefreshToken by remember { mutableIntStateOf(0) }
     var openDownloadsToken by remember { mutableIntStateOf(0) }
@@ -241,14 +248,32 @@ private fun NuvioYTAppRoot(isInPip: Boolean) {
     }
 
     fun loadFeeds(isRefresh: Boolean = false, keepVisibleContent: Boolean = false) {
+        val reqId = ++feedRequestVersion
+        pendingFreshFeed = null
         if (!keepVisibleContent) isLoadingFeeds = true
         val activeTab = AppSettingsStore.current.defaultHomeTab
         scope.launch {
-            val fresh = TasteStore.loadFeeds(isRefresh = isRefresh, tab = activeTab)
+            val fresh = TasteStore.loadFeeds(isRefresh = isRefresh, tab = activeTab, emitChips = true)
+            if (reqId != feedRequestVersion) return@launch
             if (fresh.forYou.isNotEmpty() || feeds?.forYou.isNullOrEmpty()) {
+                InnerTubeFeedClient.restoreHomeChips(fresh.homeChips)
                 feeds = fresh
             }
             isLoadingFeeds = false
+        }
+    }
+
+    fun checkForStaleFeedUpdate() {
+        val reqId = ++feedRequestVersion
+        val activeTab = AppSettingsStore.current.defaultHomeTab
+        scope.launch {
+            val fresh = TasteStore.loadFeeds(isRefresh = false, tab = activeTab, emitChips = false)
+            if (reqId != feedRequestVersion) return@launch
+            val currentLeadIds = feeds?.forYou?.take(5)?.map { it.id }.orEmpty()
+            val freshLeadIds = fresh.forYou.take(5).map { it.id }
+            if (fresh.forYou.isNotEmpty() && freshLeadIds != currentLeadIds) {
+                pendingFreshFeed = fresh
+            }
         }
     }
 
@@ -266,10 +291,22 @@ private fun NuvioYTAppRoot(isInPip: Boolean) {
     LaunchedEffect(Unit) {
         TasteStore.awaitInitialized()
         val cached = TasteStore.loadCachedFeed(AppSettingsStore.current.defaultHomeTab)
-        if (cached != null) {
+        val isBrandNewZeroLoginUser = !AppSettingsStore.current.onboardingCompleted &&
+            !YouTubeCookieStore.isConnected.value &&
+            TasteStore.profile.history.isEmpty() &&
+            TasteStore.profile.searches.isEmpty() &&
+            cached == null
+        if (isBrandNewZeroLoginUser) {
+            isLoadingFeeds = false
+            showTopicPicker = true
+        } else if (cached != null) {
+            // Render the cached Home snapshot immediately and never overwrite visible items on launch.
+            InnerTubeFeedClient.restoreHomeChips(cached.homeChips)
             feeds = cached
             isLoadingFeeds = false
-            loadFeeds(isRefresh = false, keepVisibleContent = true)
+            if (TasteStore.isFeedCacheStale(cached) && NetworkMonitor.isOnline.value) {
+                checkForStaleFeedUpdate()
+            }
         } else {
             loadFeeds(isRefresh = false)
         }
@@ -291,7 +328,7 @@ private fun NuvioYTAppRoot(isInPip: Boolean) {
 
     // Auto-reload Home feed when internet comes back and Home has nothing loaded yet
     LaunchedEffect(isOnline) {
-        if (isOnline && feeds?.forYou.isNullOrEmpty() && !isLoadingFeeds) {
+        if (isOnline && !showTopicPicker && feeds?.forYou.isNullOrEmpty() && !isLoadingFeeds) {
             loadFeeds(isRefresh = true)
         }
     }
@@ -492,6 +529,39 @@ private fun NuvioYTAppRoot(isInPip: Boolean) {
                                                 maxLines = 1,
                                             )
                                         }
+                                    }
+                                }
+                            } else if (pendingFreshFeed != null && !isLoadingFeeds) {
+                                Surface(
+                                    modifier = Modifier
+                                        .align(Alignment.TopCenter)
+                                        .statusBarsPadding()
+                                        .padding(top = 56.dp)
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .clickable {
+                                            pendingFreshFeed?.let { fresh ->
+                                                InnerTubeFeedClient.restoreHomeChips(fresh.homeChips)
+                                                TasteStore.persistFeedCache(fresh)
+                                                feeds = fresh
+                                                pendingFreshFeed = null
+                                                homeScrollToTopToken++
+                                            }
+                                        },
+                                    shape = RoundedCornerShape(999.dp),
+                                    color = palette.surface.copy(alpha = 0.94f),
+                                    border = androidx.compose.foundation.BorderStroke(0.75.dp, palette.borderStrong),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                                    ) {
+                                        Text(
+                                            text = "New videos",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = palette.textPrimary,
+                                            maxLines = 1,
+                                        )
                                     }
                                 }
                             }
@@ -727,7 +797,7 @@ private fun NuvioYTAppRoot(isInPip: Boolean) {
                             putExtra(android.content.Intent.EXTRA_SUBJECT, "Watch Party")
                             putExtra(
                                 android.content.Intent.EXTRA_TEXT,
-                                "Join my Nuvio Watch Party with code $code.",
+                                "Join my VISION Watch Party with code $code.",
                             )
                         }
                         context.startActivity(android.content.Intent.createChooser(sendIntent, "Share Watch Party"))
@@ -873,6 +943,27 @@ private fun NuvioYTAppRoot(isInPip: Boolean) {
             NuvioSheetOverlayLayer(
                 host = sheetOverlayHost,
                 hazeState = sheetHazeState,
+            )
+        }
+
+        if (showTopicPicker && isTasteStoreInitialized && !isInPip) {
+            TopicPickerScreen(
+                initialSelected = appSettings.preferredTopics,
+                onContinue = { picked ->
+                    AppSettingsStore.update {
+                        it.copy(
+                            onboardingCompleted = true,
+                            preferredTopics = picked,
+                        )
+                    }
+                    showTopicPicker = false
+                    loadFeeds(isRefresh = true)
+                },
+                onSkip = {
+                    AppSettingsStore.update { it.copy(onboardingCompleted = true) }
+                    showTopicPicker = false
+                    loadFeeds(isRefresh = true)
+                },
             )
         }
 

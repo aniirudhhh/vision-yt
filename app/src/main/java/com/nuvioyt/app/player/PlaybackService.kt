@@ -54,6 +54,12 @@ object PlayerBridge {
     private var exoPlayer: ExoPlayer? = null
 
     @Volatile
+    private var shutdownJob: Job? = null
+
+    @Volatile
+    private var shutdownGeneration: Long = 0L
+
+    @Volatile
     private var controllerFuture: ListenableFuture<MediaController>? = null
 
     @Volatile
@@ -140,8 +146,20 @@ object PlayerBridge {
     @Volatile
     internal var activeService: PlaybackService? = null
 
+    fun cancelPendingShutdown() {
+        shutdownGeneration++
+        shutdownJob?.cancel()
+        shutdownJob = null
+        activeService?.cancelPendingShutdown()
+    }
+
+    internal fun currentShutdownGeneration(): Long = shutdownGeneration
+
+    internal fun nextShutdownGeneration(): Long = ++shutdownGeneration
+
     @OptIn(UnstableApi::class)
     fun getOrCreatePlayer(context: Context): ExoPlayer {
+        cancelPendingShutdown()
         exoPlayer?.let { return it }
         synchronized(this) {
             exoPlayer?.let { return it }
@@ -150,8 +168,8 @@ object PlayerBridge {
                 .setBufferDurationsMs(
                     /* minBufferMs = */ 45_000,
                     /* maxBufferMs = */ 120_000,
-                    /* bufferForPlaybackMs = */ 1_000,
-                    /* bufferForPlaybackAfterRebufferMs = */ 2_000,
+                    /* bufferForPlaybackMs = */ 2_000,
+                    /* bufferForPlaybackAfterRebufferMs = */ 4_500,
                 )
                 .setBackBuffer(/* backBufferDurationMs = */ 15_000, /* retainBackBufferFromKeyframe = */ true)
                 .setPrioritizeTimeOverSizeThresholds(true)
@@ -213,17 +231,23 @@ object PlayerBridge {
     fun stopAndKillService(context: Context) {
         val appCtx = context.applicationContext
         persistContinueWatchingIfPlaying()
+        val myGen = nextShutdownGeneration()
         val svc = activeService
         if (svc != null) {
-            svc.stopAfterContinueWatchingSaved()
+            svc.stopAfterContinueWatchingSaved(myGen)
             return
         }
 
-        shutdownScope.launch {
+        shutdownJob?.cancel()
+        shutdownJob = shutdownScope.launch {
             try {
                 TasteStore.flushPersistence()
             } catch (error: Exception) {
                 Log.w(TAG, "Continue Watching persistence failed during shutdown", error)
+            }
+            if (myGen != shutdownGeneration) {
+                Log.d(TAG, "Aborted stale PlayerBridge shutdown (new Activity/player attached)")
+                return@launch
             }
             releasePlayer()
             runCatching {
@@ -273,13 +297,22 @@ class PlaybackService : MediaSessionService() {
     private val shutdownScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var shutdownJob: Job? = null
 
-    internal fun stopAfterContinueWatchingSaved() {
+    internal fun cancelPendingShutdown() {
+        shutdownJob?.cancel()
+        shutdownJob = null
+    }
+
+    internal fun stopAfterContinueWatchingSaved(expectedGeneration: Long) {
         if (shutdownJob?.isActive == true) return
         shutdownJob = shutdownScope.launch {
             try {
                 TasteStore.flushPersistence()
             } catch (error: Exception) {
                 Log.w(TAG, "Continue Watching persistence failed during shutdown", error)
+            }
+            if (expectedGeneration != PlayerBridge.currentShutdownGeneration()) {
+                Log.d(TAG, "Aborted stale PlaybackService shutdown (new Activity/player attached)")
+                return@launch
             }
             PlayerBridge.activeService = null
             mediaSession?.let {
@@ -465,7 +498,7 @@ class PlaybackService : MediaSessionService() {
         // Stop playback & tear down the media session immediately when swiped from Recents
         // (Home press / screen off do NOT trigger onTaskRemoved, so background playback & Now Bar stay intact.)
         PlayerBridge.persistContinueWatchingIfPlaying()
-        stopAfterContinueWatchingSaved()
+        stopAfterContinueWatchingSaved(PlayerBridge.nextShutdownGeneration())
     }
 
     override fun onDestroy() {

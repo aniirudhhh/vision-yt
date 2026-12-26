@@ -80,6 +80,8 @@ import com.nuvioyt.app.data.TasteStore
 import com.nuvioyt.app.data.VideoItem
 import com.nuvioyt.app.data.YouTubeEngine
 import com.nuvioyt.app.data.formatSubscribers
+import com.nuvioyt.app.ui.components.SkeletonVideoFeedList
+import com.nuvioyt.app.ui.components.SkeletonVideoListRows
 import com.nuvioyt.app.ui.components.VideoFeedCard
 import com.nuvioyt.app.ui.components.VideoListRow
 import kotlinx.coroutines.delay
@@ -631,7 +633,9 @@ fun SearchScreen(
                 }
 
                 waiting || (isSearching && results.isEmpty()) -> {
-                    items(3) { SkeletonListRow() }
+                    item(key = "search_skeleton") {
+                        SkeletonVideoFeedList(count = 3)
+                    }
                 }
 
                 results.isEmpty() -> {
@@ -761,16 +765,7 @@ fun SearchScreen(
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
                 )
                 if (isLoadingPlaylist) {
-                    Box(
-                        modifier = Modifier.fillMaxWidth().height(160.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        CircularProgressIndicator(
-                            color = palette.accent,
-                            strokeWidth = 2.5.dp,
-                            modifier = Modifier.size(26.dp),
-                        )
-                    }
+                    SkeletonVideoListRows(count = 3, modifier = Modifier.padding(vertical = 6.dp))
                 } else if (playlistVideos.isEmpty()) {
                     Box(
                         modifier = Modifier.fillMaxWidth().height(120.dp),
@@ -971,26 +966,5 @@ private fun SearchPlaylistRow(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-    }
-}
-
-@Composable
-private fun SkeletonListRow() {
-    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .aspectRatio(16f / 9f)
-                .clip(RoundedCornerShape(14.dp))
-                .background(NuvioSurfaceCard),
-        )
-        Spacer(Modifier.height(10.dp))
-        Box(
-            Modifier
-                .fillMaxWidth(0.75f)
-                .height(14.dp)
-                .clip(RoundedCornerShape(6.dp))
-                .background(NuvioSurfaceCard),
-        )
     }
 }

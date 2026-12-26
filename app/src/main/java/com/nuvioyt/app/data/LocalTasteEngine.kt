@@ -146,13 +146,15 @@ object LocalTasteEngine {
      * 2. User's own current time-of-day topics
      * 3. Top watched / liked / subscribed channels
      * 4. Recent user searches
-     * 5. Neutral starter queries before anything is learned
+     * 5. User-picked onboarding topics (never recorded as learned)
+     * 6. Neutral starter queries before anything is learned
      */
     fun pickDiscoveryQueries(
         profile: TasteProfile,
         count: Int = 4,
         pageIndex: Int = 0,
         nowMs: Long = System.currentTimeMillis(),
+        preferredTopics: List<String> = emptyList(),
     ): Pair<List<String>, Map<String, Long>> {
         val chosen = linkedSetOf<String>()
         val updatedServed = profile.topicLastServedMs.toMutableMap()
@@ -192,7 +194,17 @@ object LocalTasteEngine {
             if (s.length >= 2) chosen.add(s)
         }
 
-        // 4. Fill remaining slots with neutral starter queries so Home is never empty
+        // 4. User-picked onboarding topics (rotated, never written to learned topicScores)
+        val cleanPreferred = preferredTopics.map { it.trim() }.filter { it.length >= 2 }.distinct()
+        if (cleanPreferred.isNotEmpty() && chosen.size < count) {
+            var pIdx = pageIndex
+            while (chosen.size < count && pIdx < pageIndex + cleanPreferred.size) {
+                chosen.add(cleanPreferred[pIdx % cleanPreferred.size])
+                pIdx++
+            }
+        }
+
+        // 5. Fill remaining slots with neutral starter queries so Home is never empty
         var idx = pageIndex
         while (chosen.size < count && idx < pageIndex + STARTER_QUERIES.size) {
             chosen.add(STARTER_QUERIES[idx % STARTER_QUERIES.size])

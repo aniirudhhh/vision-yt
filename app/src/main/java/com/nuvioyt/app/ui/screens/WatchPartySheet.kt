@@ -1,5 +1,14 @@
 package com.nuvioyt.app.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.ImeAction
+import kotlinx.coroutines.delay
 import androidx.compose.foundation.background
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
@@ -25,6 +34,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -32,6 +42,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -49,19 +60,15 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
-import com.nuvioyt.app.ui.nuvio.components.LocalHazeState
-import com.nuvioyt.app.ui.nuvio.components.NavbarGlassBase
-import com.nuvioyt.app.ui.nuvio.components.NavbarGlassEdge
-import dev.chrisbanes.haze.HazeTint
-import dev.chrisbanes.haze.hazeEffect
 import com.nuvioyt.app.data.party.PartyChatMessage
 import com.nuvioyt.app.data.party.PartySession
 import com.nuvioyt.app.data.party.PartyUiState
+import com.nuvioyt.app.data.party.normalizePartyRoomCode
 import com.nuvioyt.app.ui.components.VisionIcons
 import com.nuvioyt.app.ui.nuvio.components.NuvioChip
 import com.nuvioyt.app.ui.nuvio.components.NuvioFloatingBottomSheet
+import com.nuvioyt.app.ui.nuvio.components.NuvioSheetPageTransition
 import com.nuvioyt.app.ui.nuvio.theme.NuvioRadius
 import com.nuvioyt.app.ui.nuvio.theme.nuvioPalette
 import java.text.SimpleDateFormat
@@ -85,6 +92,7 @@ fun WatchPartySheet(
     NuvioFloatingBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        useTranslucentGlass = false,
     ) {
         WatchPartyContent(
             state = state,
@@ -118,25 +126,12 @@ fun WatchPartyLandscapePanel(
     modifier: Modifier = Modifier,
 ) {
     val palette = MaterialTheme.nuvioPalette
-    val hazeState = LocalHazeState.current
     val sideShape = RoundedCornerShape(topStart = 22.dp, bottomStart = 22.dp)
     Surface(
-        modifier = modifier
-            .then(
-                if (hazeState != null) {
-                    Modifier.hazeEffect(state = hazeState) {
-                        blurRadius = 24.dp
-                        backgroundColor = NavbarGlassBase
-                        tints = listOf(HazeTint(Color.Transparent))
-                        noiseFactor = 0f
-                    }
-                } else {
-                    Modifier
-                }
-            ),
+        modifier = modifier,
         shape = sideShape,
-        color = NavbarGlassBase.copy(alpha = if (hazeState != null) 0.55f else 0.82f),
-        border = BorderStroke(0.75.dp, NavbarGlassEdge),
+        color = palette.surfaceSheet,
+        border = BorderStroke(0.75.dp, palette.borderDefault),
     ) {
         WatchPartyContent(
             state = state,
@@ -174,8 +169,16 @@ private fun WatchPartyContent(
     var displayName by remember(initialDisplayName) { mutableStateOf(initialDisplayName) }
     var roomCode by remember { mutableStateOf("") }
     var selectedTab by remember(state.session?.room?.id) { mutableStateOf("room") }
+    var lastSeenChatCount by remember(state.session?.room?.id) { mutableStateOf(state.chatMessages.size) }
     val session = state.session
     val isChatOpen = session != null && selectedTab == "chat"
+
+    LaunchedEffect(selectedTab, state.chatMessages.size) {
+        if (selectedTab == "chat") {
+            lastSeenChatCount = state.chatMessages.size
+        }
+    }
+    val unreadCount = if (isChatOpen) 0 else (state.chatMessages.size - lastSeenChatCount).coerceAtLeast(0)
 
     Column(
         modifier = modifier
@@ -266,27 +269,45 @@ private fun WatchPartyContent(
         }
 
         if (session != null) {
+            BackHandler(enabled = selectedTab == "chat") {
+                selectedTab = "room"
+            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(if (landscapePanel) 6.dp else 8.dp),
             ) {
                 NuvioChip("Room", selectedTab == "room", { selectedTab = "room" }, compact = landscapePanel)
-                NuvioChip("Chat", selectedTab == "chat", { selectedTab = "chat" }, compact = landscapePanel)
+                NuvioChip(
+                    label = if (unreadCount > 0) "Chat ($unreadCount)" else "Chat",
+                    selected = selectedTab == "chat",
+                    onClick = { selectedTab = "chat" },
+                    compact = landscapePanel,
+                )
             }
-            if (selectedTab == "chat") {
-                PartyChatPanel(
-                    state = state,
-                    session = session,
-                    onSendMessage = onSendMessage,
-                    modifier = Modifier.weight(1f),
-                )
-            } else {
-                RoomDetails(
-                    state = state,
-                    session = session,
-                    onShare = onShare,
-                    onLeave = onLeave,
-                )
+            NuvioSheetPageTransition(
+                targetState = selectedTab,
+                depthOf = { if (it == "chat") 1 else 0 },
+                modifier = Modifier.then(if (selectedTab == "chat") Modifier.weight(1f) else Modifier),
+            ) { tab ->
+                if (tab == "chat") {
+                    PartyChatPanel(
+                        state = state,
+                        session = session,
+                        onSendMessage = onSendMessage,
+                        modifier = if (selectedTab == "chat") {
+                            Modifier.fillMaxSize()
+                        } else {
+                            Modifier.fillMaxWidth().heightIn(max = if (landscapePanel) 320.dp else 360.dp)
+                        },
+                    )
+                } else {
+                    RoomDetails(
+                        state = state,
+                        session = session,
+                        onShare = onShare,
+                        onLeave = onLeave,
+                    )
+                }
             }
         } else {
             Column(
@@ -312,42 +333,84 @@ private fun WatchPartyContent(
                         color = palette.danger,
                     )
                 }
+                val fieldColors = OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = palette.textPrimary,
+                    unfocusedTextColor = palette.textPrimary,
+                    disabledTextColor = palette.textMuted,
+                    focusedContainerColor = palette.surfaceCard,
+                    unfocusedContainerColor = palette.surfaceCard,
+                    disabledContainerColor = palette.surfaceCard,
+                    cursorColor = palette.accent,
+                    focusedBorderColor = palette.accent,
+                    unfocusedBorderColor = palette.borderStrong,
+                    disabledBorderColor = palette.borderSubtle,
+                    focusedLabelColor = palette.textPrimary,
+                    unfocusedLabelColor = palette.textSecondary,
+                    disabledLabelColor = palette.textMuted,
+                )
+                val fieldShape = RoundedCornerShape(NuvioRadius.lg)
+                val createEnabled = isConfigured && !state.busy && displayName.trim().isNotEmpty()
+                val joinEnabled = isConfigured && !state.busy &&
+                    displayName.trim().isNotEmpty() && roomCode.length == 6
                 OutlinedTextField(
                     value = displayName,
                     onValueChange = { displayName = it.take(24) },
                     label = { Text("Your name") },
                     singleLine = true,
                     enabled = !state.busy,
+                    shape = fieldShape,
+                    colors = fieldColors,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 if (allowCreate) {
                     Button(
                         onClick = { onCreate(displayName) },
-                        enabled = isConfigured && !state.busy && displayName.trim().isNotEmpty(),
-                        modifier = Modifier.fillMaxWidth(),
+                        enabled = createEnabled,
+                        shape = fieldShape,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = palette.accent,
+                            contentColor = palette.onAccent,
+                            disabledContainerColor = palette.overlayHover,
+                            disabledContentColor = palette.textMuted,
+                        ),
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     ) {
-                        Text("Create room with this video")
+                        Text(
+                            "Create room with this video",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                        )
                     }
                 }
                 OutlinedTextField(
                     value = roomCode,
-                    onValueChange = {
-                        roomCode = it.filter { char -> char in 'A'..'Z' || char in 'a'..'z' || char in '0'..'9' }
-                            .take(6)
-                            .uppercase(Locale.ROOT)
-                    },
+                    onValueChange = { roomCode = normalizePartyRoomCode(it) },
                     label = { Text("Room code") },
                     singleLine = true,
                     enabled = !state.busy,
+                    shape = fieldShape,
+                    colors = fieldColors,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedButton(
                     onClick = { onJoin(roomCode, displayName) },
-                    enabled = isConfigured && !state.busy &&
-                        displayName.trim().isNotEmpty() && roomCode.length == 6,
-                    modifier = Modifier.fillMaxWidth(),
+                    enabled = joinEnabled,
+                    shape = fieldShape,
+                    border = BorderStroke(
+                        1.dp,
+                        if (joinEnabled) palette.borderStrong else palette.borderSubtle,
+                    ),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = palette.textPrimary,
+                        disabledContentColor = palette.textMuted,
+                    ),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                 ) {
-                    Text("Join room")
+                    Text(
+                        "Join room",
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                    )
                 }
             }
         }
@@ -380,6 +443,14 @@ private fun RoomDetails(
     onLeave: () -> Unit,
 ) {
     val palette = MaterialTheme.nuvioPalette
+    val context = LocalContext.current
+    var copiedCode by remember(session.room.code) { mutableStateOf(false) }
+    LaunchedEffect(copiedCode) {
+        if (copiedCode) {
+            delay(1_800L)
+            copiedCode = false
+        }
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -390,14 +461,51 @@ private fun RoomDetails(
         Surface(
             shape = RoundedCornerShape(NuvioRadius.xl),
             color = palette.surfaceCard,
-            border = androidx.compose.foundation.BorderStroke(1.dp, palette.borderSubtle),
+            border = BorderStroke(1.dp, palette.borderDefault),
             modifier = Modifier.fillMaxWidth(),
         ) {
             Column(
                 modifier = Modifier.padding(16.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Text("ROOM CODE", style = MaterialTheme.typography.labelSmall, color = palette.textMuted)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("ROOM CODE", style = MaterialTheme.typography.labelSmall, color = palette.textMuted)
+                    Surface(
+                        onClick = {
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            cm?.setPrimaryClip(ClipData.newPlainText("VISION Watch Party Code", session.room.code))
+                            copiedCode = true
+                        },
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (copiedCode) palette.accent.copy(alpha = 0.16f) else palette.surface,
+                        border = BorderStroke(0.75.dp, if (copiedCode) palette.accent else palette.borderStrong),
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            if (copiedCode) {
+                                Icon(
+                                    imageVector = VisionIcons.Check,
+                                    contentDescription = null,
+                                    tint = palette.accent,
+                                    modifier = Modifier.size(13.dp),
+                                )
+                            }
+                            Text(
+                                text = if (copiedCode) "Copied" else "Copy",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (copiedCode) palette.accent else palette.textPrimary,
+                            )
+                        }
+                    }
+                }
                 Text(
                     text = session.room.code.chunked(3).joinToString(" "),
                     style = MaterialTheme.typography.headlineMedium,
@@ -463,9 +571,19 @@ private fun RoomDetails(
         OutlinedButton(
             onClick = { onShare(session.room.code) },
             enabled = !state.busy,
-            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(NuvioRadius.lg),
+            border = BorderStroke(1.dp, if (!state.busy) palette.borderStrong else palette.borderSubtle),
+            colors = ButtonDefaults.outlinedButtonColors(
+                contentColor = palette.textPrimary,
+                disabledContentColor = palette.textMuted,
+            ),
+            modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp),
         ) {
-            Text("Share room code")
+            Text(
+                "Share room code",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+            )
         }
         TextButton(
             onClick = onLeave,
@@ -506,10 +624,22 @@ private fun PartyChatPanel(
                     it.body == pending
             }
         ) {
-            draft = ""
+            // Only clear if the user hasn't started typing a newer message while sending.
+            if (draft.trim() == pending) {
+                draft = ""
+            }
             pendingDraftMessage = null
             pendingDraftBaseline = emptySet()
         }
+    }
+
+    val canSend = session.connected && !state.sendingChatMessage &&
+        cleanedDraft.isNotEmpty() && messageLength <= MAX_CHAT_LENGTH
+    fun submitDraft() {
+        if (!canSend) return
+        pendingDraftMessage = cleanedDraft
+        pendingDraftBaseline = state.chatMessages.mapTo(mutableSetOf()) { it.id }
+        onSendMessage(cleanedDraft)
     }
 
     Column(
@@ -560,7 +690,8 @@ private fun PartyChatPanel(
                     .fillMaxWidth()
                     .weight(1f)
                     .clip(RoundedCornerShape(NuvioRadius.xl))
-                    .background(palette.background.copy(alpha = 0.35f)),
+                    .background(palette.background)
+                    .border(1.dp, palette.borderSubtle, RoundedCornerShape(NuvioRadius.xl)),
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(10.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -594,6 +725,8 @@ private fun PartyChatPanel(
                     .padding(vertical = 9.dp),
                 textStyle = MaterialTheme.typography.bodyMedium.copy(color = palette.textPrimary),
                 cursorBrush = SolidColor(palette.accent),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                keyboardActions = KeyboardActions(onSend = { submitDraft() }),
                 decorationBox = { innerTextField ->
                     Box {
                         if (draft.isEmpty()) {
@@ -608,13 +741,8 @@ private fun PartyChatPanel(
                 },
             )
             Surface(
-                onClick = {
-                    pendingDraftMessage = cleanedDraft
-                    pendingDraftBaseline = state.chatMessages.mapTo(mutableSetOf()) { it.id }
-                    onSendMessage(cleanedDraft)
-                },
-                enabled = session.connected && !state.sendingChatMessage &&
-                    cleanedDraft.isNotEmpty() && messageLength <= MAX_CHAT_LENGTH,
+                onClick = ::submitDraft,
+                enabled = canSend,
                 shape = RoundedCornerShape(NuvioRadius.lg),
                 color = palette.accent,
                 contentColor = palette.onAccent,

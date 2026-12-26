@@ -45,8 +45,8 @@ android {
         applicationId = "com.nuvioyt.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 35
-        versionName = "0.4.0"
+        versionCode = 36
+        versionName = "0.5.0"
         buildConfigField("String", "SUPABASE_URL", buildConfigString(supabaseUrl))
         buildConfigField("String", "SUPABASE_PUBLISHABLE_KEY", buildConfigString(supabasePublishableKey))
     }
@@ -132,7 +132,7 @@ dependencies {
     implementation("androidx.compose.ui:ui-graphics")
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.material3:material3")
-    implementation("com.github.rikkahub:hugeicons-compose:1.5")
+    implementation("com.composables:icons-lucide-cmp:2.2.1")
     implementation("com.mikepenz:aboutlibraries-compose-m3:14.1.0")
 
     implementation("androidx.core:core-ktx:1.18.0")

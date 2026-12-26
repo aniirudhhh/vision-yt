@@ -39,10 +39,9 @@
 -keep class androidx.media3.exoplayer.hls.** { *; }
 -dontwarn androidx.media3.**
 
-# Coil / Haze / Hugeicons
+# Coil / Haze
 -dontwarn coil3.**
 -dontwarn dev.chrisbanes.haze.**
--dontwarn me.rerere.hugeicons.**
 
 # Sentry
 -keepattributes LineNumberTable,SourceFile

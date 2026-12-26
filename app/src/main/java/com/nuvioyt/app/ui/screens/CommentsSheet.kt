@@ -46,12 +46,14 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import com.nuvioyt.app.data.ChannelNavRequest
 import com.nuvioyt.app.data.CommentItem
 import com.nuvioyt.app.data.CommentsEngine
+import com.nuvioyt.app.ui.components.SkeletonCommentList
 import com.nuvioyt.app.ui.components.VisionIcons
 import com.nuvioyt.app.ui.nuvio.components.NuvioFloatingBottomSheet
 import com.nuvioyt.app.ui.nuvio.theme.nuvioPalette
@@ -75,9 +77,7 @@ fun CommentsBottomSheet(
     onSeek: (Long) -> Unit,
     onOpenChannel: (ChannelNavRequest) -> Unit,
 ) {
-    val palette = MaterialTheme.nuvioPalette
     val scope = rememberCoroutineScope()
-    val listState = rememberLazyListState()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     fun dismissSmoothly(after: (() -> Unit)? = null) {
@@ -87,6 +87,37 @@ fun CommentsBottomSheet(
             after?.invoke()
         }
     }
+
+    NuvioFloatingBottomSheet(
+        onDismissRequest = { dismissSmoothly() },
+        sheetState = sheetState,
+    ) {
+        CommentsPanelContent(
+            videoId = videoId,
+            onClose = { dismissSmoothly() },
+            onSeek = { ms -> dismissSmoothly { onSeek(ms) } },
+            onOpenChannel = { req -> dismissSmoothly { onOpenChannel(req) } },
+            modifier = Modifier.fillMaxWidth().height(490.dp),
+            bottomPadding = 10.dp,
+        )
+    }
+}
+
+/**
+ * Full-space comments panel (reused by portrait expanded player area and landscape sheet fallback).
+ */
+@Composable
+fun CommentsPanelContent(
+    videoId: String,
+    onClose: () -> Unit,
+    onSeek: (Long) -> Unit,
+    onOpenChannel: (ChannelNavRequest) -> Unit,
+    modifier: Modifier = Modifier,
+    bottomPadding: Dp = 16.dp,
+) {
+    val palette = MaterialTheme.nuvioPalette
+    val scope = rememberCoroutineScope()
+    val listState = rememberLazyListState()
 
     var comments by remember(videoId) { mutableStateOf<List<CommentItem>>(emptyList()) }
     var totalCount by remember(videoId) { mutableStateOf(-1) }
@@ -147,16 +178,11 @@ fun CommentsBottomSheet(
             }
     }
 
-    NuvioFloatingBottomSheet(
-        onDismissRequest = { dismissSmoothly() },
-        sheetState = sheetState,
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(top = 6.dp),
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(490.dp)
-                .padding(top = 4.dp, bottom = 10.dp),
-        ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -183,7 +209,7 @@ fun CommentsBottomSheet(
                         .size(32.dp)
                         .clip(CircleShape)
                         .background(palette.surfaceCard)
-                        .clickable { dismissSmoothly() },
+                        .clickable { onClose() },
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(VisionIcons.Close, "Close", tint = palette.textPrimary, modifier = Modifier.size(16.dp))
@@ -192,9 +218,10 @@ fun CommentsBottomSheet(
 
             when {
                 isLoading -> {
-                    Box(modifier = Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(color = palette.accent, strokeWidth = 2.5.dp, modifier = Modifier.size(26.dp))
-                    }
+                    SkeletonCommentList(
+                        count = 5,
+                        modifier = Modifier.fillMaxWidth().weight(1f),
+                    )
                 }
 
                 disabled -> {
@@ -225,7 +252,12 @@ fun CommentsBottomSheet(
                 else -> {
                     LazyColumn(
                         state = listState,
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                        contentPadding = PaddingValues(
+                            start = 16.dp,
+                            end = 16.dp,
+                            top = 6.dp,
+                            bottom = bottomPadding,
+                        ),
                         verticalArrangement = Arrangement.spacedBy(14.dp),
                         modifier = Modifier.fillMaxWidth().weight(1f),
                     ) {
@@ -235,17 +267,15 @@ fun CommentsBottomSheet(
                             Column(modifier = Modifier.fillMaxWidth()) {
                                 CommentRow(
                                     comment = comment,
-                                    onSeek = { ms -> dismissSmoothly { onSeek(ms) } },
+                                    onSeek = onSeek,
                                     onAuthorClick = {
-                                        dismissSmoothly {
-                                            onOpenChannel(
-                                                ChannelNavRequest(
-                                                    name = comment.author,
-                                                    url = comment.authorUrl,
-                                                    avatar = comment.avatar,
-                                                )
-                                            )
-                                        }
+                                        onOpenChannel(
+                                            ChannelNavRequest(
+                                                name = comment.author,
+                                                url = comment.authorUrl,
+                                                avatar = comment.avatar,
+                                            ),
+                                        )
                                     },
                                 )
                                 if (comment.replyCount > 0 && comment.repliesPage != null && sourceInfo != null) {
@@ -287,17 +317,15 @@ fun CommentsBottomSheet(
                                             CommentRow(
                                                 comment = reply,
                                                 compact = true,
-                                                onSeek = { ms -> dismissSmoothly { onSeek(ms) } },
+                                                onSeek = onSeek,
                                                 onAuthorClick = {
-                                                    dismissSmoothly {
-                                                        onOpenChannel(
-                                                            ChannelNavRequest(
-                                                                name = reply.author,
-                                                                url = reply.authorUrl,
-                                                                avatar = reply.avatar,
-                                                            )
-                                                        )
-                                                    }
+                                                    onOpenChannel(
+                                                        ChannelNavRequest(
+                                                            name = reply.author,
+                                                            url = reply.authorUrl,
+                                                            avatar = reply.avatar,
+                                                        ),
+                                                    )
                                                 },
                                             )
                                         }
@@ -329,7 +357,6 @@ fun CommentsBottomSheet(
                 }
             }
         }
-    }
 }
 
 @Suppress("DEPRECATION")

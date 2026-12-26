@@ -33,6 +33,8 @@ import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
 import com.nuvioyt.app.data.AppSettingsStore
 import com.nuvioyt.app.data.ChapterParser
 import com.nuvioyt.app.data.DownloadStore
+import com.nuvioyt.app.data.NetworkMonitor
+import com.nuvioyt.app.data.NetworkType
 import com.nuvioyt.app.data.QualityOption
 import com.nuvioyt.app.data.SponsorBlockClient
 import com.nuvioyt.app.data.SponsorSegment
@@ -127,6 +129,10 @@ class PlayerHost(
         private set
     var selectedQuality by mutableStateOf<QualityOption?>(null)
         private set
+    var isAutoQuality by mutableStateOf(true)
+        private set
+    var activeAutoHeight by mutableIntStateOf(0)
+        private set
     var isLoadingStream by mutableStateOf(false)
         private set
     var errorMsg by mutableStateOf<String?>(null)
@@ -206,7 +212,14 @@ class PlayerHost(
 
     private val playerListener = object : Player.Listener {
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
-            if (!playWhenReady) currentItem?.let { TasteStore.clearContinueWatching(it.id) }
+            // Only clear Continue Watching when the user explicitly pauses — never during
+            // automated startPaused hydration right after launch/update!
+            if (!playWhenReady &&
+                !pauseUntilUserStarts &&
+                reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST
+            ) {
+                currentItem?.let { TasteStore.clearContinueWatching(it.id) }
+            }
         }
 
         override fun onIsPlayingChanged(playing: Boolean) {
@@ -214,9 +227,19 @@ class PlayerHost(
         }
 
         override fun onTracksChanged(tracks: Tracks) {
-            val hasVideo = tracks.groups.any { it.type == C.TRACK_TYPE_VIDEO && it.isSelected }
+            val videoGroup = tracks.groups.firstOrNull { it.type == C.TRACK_TYPE_VIDEO && it.isSelected }
+            val hasVideo = videoGroup != null
             val hasAudio = tracks.groups.any { it.type == C.TRACK_TYPE_AUDIO && it.isSelected }
-            Log.d("NuvioYTPlayer", "Tracks: video=$hasVideo audio=$hasAudio vol=${exoPlayer.volume}")
+            if (isAutoQuality && videoGroup != null) {
+                for (i in 0 until videoGroup.length) {
+                    if (videoGroup.isTrackSelected(i)) {
+                        val h = videoGroup.getTrackFormat(i).height
+                        if (h > 0) activeAutoHeight = h
+                        break
+                    }
+                }
+            }
+            Log.d("NuvioYTPlayer", "Tracks: video=$hasVideo audio=$hasAudio h=$activeAutoHeight auto=$isAutoQuality vol=${exoPlayer.volume}")
         }
 
         override fun onPlayerError(error: PlaybackException) {
@@ -356,7 +379,7 @@ class PlayerHost(
         val startBuffered = exoPlayer.bufferedPosition.coerceAtLeast(0L)
         val watchItem = currentItem ?: return
         stallWatchdogJob = scope.launch {
-            delay(10_000L)
+            delay(12_000L)
             if (currentItem?.id != watchItem.id) return@launch
             if (!exoPlayer.playWhenReady || exoPlayer.playbackState != Player.STATE_BUFFERING) return@launch
             if (isLoadingStream || isRecovering || refreshAttempts >= 4) return@launch
@@ -366,14 +389,22 @@ class PlayerHost(
             if (!progressed) {
                 Log.w(
                     "NuvioYTPlayer",
-                    "Stall watchdog triggered on ${watchItem.id} (client=${bundle?.sourceClient} pos=${nowPos}ms buf=${nowBuffered}ms) — rotating client",
+                    "Stall watchdog triggered on ${watchItem.id} (client=${bundle?.sourceClient} pos=${nowPos}ms buf=${nowBuffered}ms) — stepping down & rotating client",
                 )
+                val baseHeight = if (isAutoQuality && activeAutoHeight > 0) {
+                    activeAutoHeight
+                } else {
+                    selectedQuality?.height ?: effectiveAutoMaxHeight(
+                        AppSettingsStore.current.defaultQualityHeight,
+                        NetworkMonitor.networkType.value,
+                    )
+                }
                 recoverWithNextClient(
                     item = watchItem,
-                    reason = "stall>10s",
+                    reason = "stall>12s",
                     pos = nowPos,
-                    preferredHeight = selectedQuality?.height ?: AppSettingsStore.current.defaultQualityHeight,
-                    forceNonDash = fallbackStage == 0 && refreshAttempts >= 1,
+                    preferredHeight = baseHeight,
+                    forceNonDash = refreshAttempts >= 3,
                 )
             }
         }
@@ -400,7 +431,7 @@ class PlayerHost(
         isRecovering = true
         isBuffering = true
         errorMsg = null
-        val stepDown = refreshAttempts >= 3
+        val stepDown = reason.startsWith("stall") || refreshAttempts >= 2
         val readyWarm = prewarmedBundle?.takeIf {
             it.videoId == item.id && (System.currentTimeMillis() - it.extractedAtMs) < 90_000L
         }
@@ -461,14 +492,14 @@ class PlayerHost(
                 if (targetOpt != null) {
                     val nextStage = when {
                         !targetOpt.isAdaptive -> 2
-                        forceNonDash || refreshAttempts >= 2 -> 1
+                        forceNonDash || refreshAttempts >= 3 -> 1
                         else -> 0
                     }
                     Log.d(
                         "NuvioYTPlayer",
                         "Recovered ${item.id} ($reason) -> client=${merged.sourceClient} ${targetOpt.label} stage=$nextStage at ${pos}ms in ${System.currentTimeMillis() - t0}ms (attempt=$refreshAttempts, freshSame=$retrySameFreshClient)",
                     )
-                    playOption(targetOpt, startPosMs = pos, stage = nextStage)
+                    playOption(targetOpt, startPosMs = pos, stage = nextStage, useAbrAuto = isAutoQuality && !stepDown)
                 } else {
                     isBuffering = false
                     reportPlayerFailure(
@@ -952,6 +983,7 @@ class PlayerHost(
     fun dispose() {
         persistCurrentPosition()
         syncSnapshot()
+        com.nuvioyt.app.data.party.PartyRepository.detachHost(this)
         loadJob?.cancel()
         stallWatchdogJob?.cancel()
         prewarmJob?.cancel()
@@ -978,9 +1010,30 @@ class PlayerHost(
         }
     }
 
-    fun playOption(opt: QualityOption, startPosMs: Long = 0L, stage: Int = 0) {
+    fun playAutoQuality(startPosMs: Long = exoPlayer.currentPosition.coerceAtLeast(0L)) {
+        val data = bundle ?: return
+        val prefs = AppSettingsStore.current
+        val maxHeight = effectiveAutoMaxHeight(prefs.defaultQualityHeight, NetworkMonitor.networkType.value)
+        val initial = (if (prefs.preferH264) {
+            data.qualities.firstOrNull { it.height == maxHeight && it.codecHint == "H.264" }
+        } else null)
+            ?: data.qualities.firstOrNull { it.height == maxHeight }
+            ?: data.qualities.filter { it.height <= maxHeight }.maxByOrNull { it.height }
+            ?: data.qualities.firstOrNull()
+            ?: return
+        playOption(initial, startPosMs = startPosMs, stage = 0, useAbrAuto = true)
+    }
+
+    fun playOption(
+        opt: QualityOption,
+        startPosMs: Long = 0L,
+        stage: Int = 0,
+        useAbrAuto: Boolean = false,
+    ) {
         val item = currentItem ?: return
         selectedQuality = opt
+        isAutoQuality = useAbrAuto
+        if (!useAbrAuto) activeAutoHeight = opt.height
         fallbackStage = stage
         val vDash = opt.videoDash
         val aDash = opt.audioDash
@@ -1002,8 +1055,19 @@ class PlayerHost(
         val source = when {
             stage == 0 && opt.isAdaptive && vDash != null && aDash != null &&
                 vDash.hasValidRanges && aDash.hasValidRanges -> {
+                val abrTracks = if (useAbrAuto) {
+                    val prefs = AppSettingsStore.current
+                    val maxH = effectiveAutoMaxHeight(prefs.defaultQualityHeight, NetworkMonitor.networkType.value)
+                    YouTubeEngine.selectAbrVideoTracks(
+                        qualities = bundle?.qualities.orEmpty(),
+                        maxHeight = maxH,
+                        preferH264 = prefs.preferH264,
+                    ).takeIf { it.isNotEmpty() } ?: listOf(vDash)
+                } else {
+                    listOf(vDash)
+                }
                 val mpdXml = runCatching {
-                    YouTubeEngine.buildLocalDashMpd(durSec, vDash, aDash)
+                    YouTubeEngine.buildAdaptiveDashMpd(durSec, abrTracks, aDash)
                 }.getOrNull()
                 val manifest = mpdXml?.let { xml ->
                     runCatching {
@@ -1018,7 +1082,10 @@ class PlayerHost(
                         .setUri("https://www.youtube.com/watch?v=${item.id}")
                         .setMediaMetadata(meta)
                         .build()
-                    Log.d("NuvioYTPlayer", "Playing ${opt.label} via DASH (client=${bundle?.sourceClient} itag=${vDash.itag}+${aDash.itag})")
+                    Log.d(
+                        "NuvioYTPlayer",
+                        "Playing ${if (useAbrAuto) "Auto ABR (${abrTracks.joinToString("/") { "${it.height}p" }})" else opt.label} via DASH (client=${bundle?.sourceClient})",
+                    )
                     DashMediaSource.Factory(dataSourceFactory)
                         .setLoadErrorHandlingPolicy(loadErrorPolicy)
                         .createMediaSource(manifest, mediaItem)
@@ -1287,7 +1354,10 @@ class PlayerHost(
                         exoPlayer.playWhenReady = !pauseUntilUserStarts
                     } else {
                         val prefs = AppSettingsStore.current
-                        val preferredHeight = prefs.defaultQualityHeight
+                        val preferredHeight = effectiveAutoMaxHeight(
+                            prefs.defaultQualityHeight,
+                            NetworkMonitor.networkType.value,
+                        )
                         val initial = (if (prefs.preferH264) {
                             data.qualities.firstOrNull { it.height == preferredHeight && it.codecHint == "H.264" }
                         } else null)
@@ -1302,7 +1372,8 @@ class PlayerHost(
                             } else 0L
                             lastSavedPosMs = resumeMs
                             isResumingFromSavedPosition = resumeMs > 0L
-                            playOption(initial, startPosMs = resumeMs)
+                            activeAutoHeight = initial.height
+                            playOption(initial, startPosMs = resumeMs, useAbrAuto = true)
                         } else {
                             isBuffering = false
                             reportPlayerFailure(
@@ -1357,4 +1428,16 @@ class PlayerHost(
                 }
         }
     }
+}
+
+/**
+ * Keeps Wi-Fi/Ethernet at the user's configured default height (1080p default),
+ * while capping Auto playback to 720p on mobile data (like YouTube) to avoid buffering.
+ */
+internal fun effectiveAutoMaxHeight(
+    defaultHeight: Int,
+    networkType: NetworkType,
+): Int = when (networkType) {
+    NetworkType.WIFI, NetworkType.ETHERNET -> defaultHeight
+    NetworkType.CELLULAR, NetworkType.NONE -> minOf(defaultHeight, 720)
 }

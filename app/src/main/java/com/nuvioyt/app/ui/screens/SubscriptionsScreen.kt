@@ -22,7 +22,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -53,6 +52,7 @@ import com.nuvioyt.app.data.InnerTubeFeedClient
 import com.nuvioyt.app.data.TasteStore
 import com.nuvioyt.app.data.VideoItem
 import com.nuvioyt.app.data.YouTubeCookieStore
+import com.nuvioyt.app.ui.components.SkeletonVideoFeedList
 import com.nuvioyt.app.ui.components.VideoFeedCard
 import com.nuvioyt.app.ui.nuvio.components.NuvioChip
 import com.nuvioyt.app.ui.nuvio.theme.NuvioRadius
@@ -219,9 +219,10 @@ fun SubscriptionsScreen(
         ) {
             when {
                 isLoading && videos.isEmpty() -> {
-                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(color = palette.accent, strokeWidth = 2.5.dp, modifier = Modifier.size(28.dp))
-                    }
+                    SkeletonVideoFeedList(
+                        count = 3,
+                        modifier = Modifier.fillMaxSize().padding(top = 6.dp),
+                    )
                 }
 
                 sourceMode == "local" && localChannels.isEmpty() -> {

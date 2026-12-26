@@ -580,6 +580,43 @@ private fun HomeFeedSubPage(
         }
 
         item {
+            SettingsSectionLabel("Interests")
+            Spacer(Modifier.height(8.dp))
+            SettingsCard {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        text = "Used to personalize your zero-login For You feed on this device.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = palette.textMuted,
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        VISION_TOPIC_CATALOG.forEach { topic ->
+                            val isSelected = topic in settings.preferredTopics
+                            NuvioChip(
+                                label = topic,
+                                selected = isSelected,
+                                onClick = {
+                                    AppSettingsStore.update { current ->
+                                        val updated = if (topic in current.preferredTopics) {
+                                            current.preferredTopics - topic
+                                        } else {
+                                            current.preferredTopics + topic
+                                        }
+                                        current.copy(preferredTopics = updated, onboardingCompleted = true)
+                                    }
+                                    onFeedSourceChanged()
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
             SettingsSectionLabel("Hero & Filtering")
             Spacer(Modifier.height(8.dp))
             SettingsCard {

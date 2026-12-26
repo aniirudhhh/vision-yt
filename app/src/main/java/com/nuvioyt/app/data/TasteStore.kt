@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -507,13 +508,67 @@ object TasteStore {
         }
     }
 
+    const val HOME_CACHE_FRESH_MS = 30L * 60L * 1000L
+
     @Serializable
     data class FeedData(
         val forYou: List<VideoItem> = emptyList(),
         val activeTab: String = HomeTabs.FOR_YOU,
         val fromYouTubeAccount: Boolean = false,
         val cachedAtMs: Long = 0L,
+        val homeChips: List<HomeChip> = emptyList(),
+        val heroVideoId: String? = null,
+        val heroSquareArtUrl: String? = null,
     )
+
+    fun isFeedCacheStale(
+        data: FeedData?,
+        nowMs: Long = System.currentTimeMillis(),
+    ): Boolean =
+        data == null ||
+            data.forYou.isEmpty() ||
+            data.cachedAtMs <= 0L ||
+            (nowMs - data.cachedAtMs) >= HOME_CACHE_FRESH_MS
+
+    fun resolveStableHero(
+        data: FeedData?,
+        useSquareMusicHero: Boolean,
+    ): Pair<VideoItem, String?>? {
+        val items = data?.forYou.orEmpty()
+        if (items.isEmpty()) return null
+        val lockedHero = data?.heroVideoId?.let { id -> items.firstOrNull { it.id == id } }
+        val hero = lockedHero ?: items.first()
+        val art = if (useSquareMusicHero && hero.id == data?.heroVideoId) data.heroSquareArtUrl else null
+        return hero to art
+    }
+
+    private suspend fun finalizeFeedData(
+        items: List<VideoItem>,
+        activeTab: String,
+        fromYouTubeAccount: Boolean,
+        homeChips: List<HomeChip>,
+        cachedAtMs: Long,
+        persist: Boolean = true,
+    ): FeedData {
+        val heroResolved = if (items.isNotEmpty() && AppSettingsStore.current.useSquareMusicHero) {
+            withTimeoutOrNull(2200L) {
+                YouTubeMusicArt.resolveHero(items, maxAttempts = 5)
+            }
+        } else {
+            null
+        }
+        val heroVideoId = heroResolved?.first?.id ?: items.firstOrNull()?.id
+        val heroSquareArtUrl = heroResolved?.second
+        return FeedData(
+            forYou = items,
+            activeTab = activeTab,
+            fromYouTubeAccount = fromYouTubeAccount,
+            cachedAtMs = cachedAtMs,
+            homeChips = homeChips,
+            heroVideoId = heroVideoId,
+            heroSquareArtUrl = heroSquareArtUrl,
+        ).also { if (persist) saveCachedFeed(it) }
+    }
 
     private val INFINITE_FALLBACK_QUERIES = listOf(
         "music official video",
@@ -585,6 +640,7 @@ object TasteStore {
                 profile = profile,
                 count = 1,
                 pageIndex = pageIndex,
+                preferredTopics = AppSettingsStore.current.preferredTopics,
             )
             profile = profile.copy(topicLastServedMs = updatedServed)
             val seedQuery = queries.firstOrNull()
@@ -624,45 +680,73 @@ object TasteStore {
     suspend fun loadFeeds(
         isRefresh: Boolean = false,
         tab: String = AppSettingsStore.current.defaultHomeTab,
+        emitChips: Boolean = true,
     ): FeedData = withContext(Dispatchers.IO) {
         val normalizedTab = HomeTabs.normalize(tab)
         val now = System.currentTimeMillis()
         if (normalizedTab != HomeTabs.FOR_YOU) {
             val items = fetchCategoryTab(normalizedTab).distinctBy { it.id }
-            return@withContext FeedData(
-                forYou = items,
+            return@withContext finalizeFeedData(
+                items = items,
                 activeTab = normalizedTab,
                 fromYouTubeAccount = false,
+                homeChips = emptyList(),
                 cachedAtMs = now,
-            ).also(::saveCachedFeed)
+                persist = emitChips,
+            )
         }
 
         val useAccountFeed = YouTubeCookieStore.isConnected.value && AppSettingsStore.current.useCookieFeed
         if (useAccountFeed) {
-            val ytHome = InnerTubeFeedClient.fetchHomeFeed(isRefresh = isRefresh)
-            if (ytHome.isNotEmpty()) {
+            val ytResult = InnerTubeFeedClient.fetchHomeFeedWithChips(
+                isRefresh = isRefresh,
+                emitChips = emitChips,
+            )
+            if (ytResult.videos.isNotEmpty()) {
                 profile = profile.copy(
-                    seenFeedIds = (profile.seenFeedIds + ytHome.take(15).map { it.id }).distinct().takeLast(200),
+                    seenFeedIds = (profile.seenFeedIds + ytResult.videos.take(15).map { it.id }).distinct().takeLast(200),
                 )
                 save()
-                return@withContext FeedData(
-                    forYou = ytHome,
+                return@withContext finalizeFeedData(
+                    items = ytResult.videos,
                     activeTab = HomeTabs.FOR_YOU,
                     fromYouTubeAccount = true,
+                    homeChips = ytResult.chips,
                     cachedAtMs = now,
-                ).also(::saveCachedFeed)
+                    persist = emitChips,
+                )
             }
         }
 
-        // Zero-login fast path: only 2 targeted discovery queries instead of 8 parallel requests.
+        // Zero-login fast path: 2 targeted discovery queries + up to 2 `/next` related-graph seeds
+        // from recent watch history (inspired by Flow's multi-lane assembly).
         val (neuroQueries, updatedServed) = LocalTasteEngine.pickDiscoveryQueries(
             profile = profile,
             count = 2,
             pageIndex = 0,
+            preferredTopics = AppSettingsStore.current.preferredTopics,
         )
+        val relatedSeeds = profile.history.filter { it.id.length == 11 && !it.isLive }.take(2)
         val buckets = coroutineScope {
-            neuroQueries.map { q -> async { clean(YouTubeEngine.searchVideos(q)) } }.awaitAll()
-        }.filter { it.isNotEmpty() }
+            val discoveryDeferred = neuroQueries.map { q ->
+                async { clean(YouTubeEngine.searchVideos(q)) }
+            }
+            val relatedDeferred = relatedSeeds.map { seed ->
+                async {
+                    val payload = withTimeoutOrNull(4500L) {
+                        runCatching {
+                            RelatedVideosClient.fetchWatchNext(
+                                videoId = seed.id,
+                                author = seed.author,
+                                title = seed.title,
+                            )
+                        }.getOrNull()
+                    }
+                    clean(payload?.videos.orEmpty())
+                }
+            }
+            (relatedDeferred.awaitAll() + discoveryDeferred.awaitAll()).filter { it.isNotEmpty() }
+        }
 
         val rawPool = mutableListOf<VideoItem>()
         val seenMix = mutableSetOf<String>()
@@ -690,11 +774,15 @@ object TasteStore {
         )
         save()
 
-        FeedData(
-            forYou = finalList,
+        finalizeFeedData(
+            items = finalList,
             activeTab = HomeTabs.FOR_YOU,
             fromYouTubeAccount = false,
+            homeChips = emptyList(),
             cachedAtMs = now,
-        ).also(::saveCachedFeed)
+            persist = emitChips,
+        )
     }
+
+    fun persistFeedCache(data: FeedData) = saveCachedFeed(data)
 }

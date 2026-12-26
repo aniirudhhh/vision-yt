@@ -154,8 +154,8 @@ object YouTubeEngine {
      * - Exact client-matched User-Agent for each signed URL's `?c=` parameter
      */
     val mediaHttpClient: OkHttpClient = httpClient.newBuilder()
-        .connectTimeout(10, TimeUnit.SECONDS)
-        .readTimeout(15, TimeUnit.SECONDS)
+        .connectTimeout(12, TimeUnit.SECONDS)
+        .readTimeout(25, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
         .addInterceptor { chain ->
             val req = chain.request()
@@ -951,37 +951,53 @@ object YouTubeEngine {
     /**
      * Generates a standards-compliant static on-demand DASH MPD XML right in memory so ExoPlayer
      * fetches crisp byte-range segments via sidx (zero throttling, instant startup, instant seek,
-     * guaranteed A/V sync!).
+     * guaranteed A/V sync!). Supports single or multiple video representations for true ABR.
      */
     fun buildLocalDashMpd(
         durationSec: Long,
         video: DashSegmentInfo,
         audio: DashSegmentInfo,
+    ): String = buildAdaptiveDashMpd(durationSec, listOf(video), audio)
+
+    fun buildAdaptiveDashMpd(
+        durationSec: Long,
+        videoTracks: List<DashSegmentInfo>,
+        audio: DashSegmentInfo,
     ): String {
         val dur = durationSec.coerceAtLeast(1L)
-        val vUrl = xmlEscape(video.url)
         val aUrl = xmlEscape(audio.url)
-        val vMime = if (video.mimeType.isNotBlank()) video.mimeType else "video/mp4"
         val aMime = if (audio.mimeType.isNotBlank()) audio.mimeType else "audio/mp4"
-        val vCodec = if (video.codec.isNotBlank()) video.codec else "avc1.640028"
         val aCodec = if (audio.codec.isNotBlank()) audio.codec else "mp4a.40.2"
-        val vBw = video.bitrate.coerceAtLeast(250_000)
         val aBw = audio.bitrate.coerceAtLeast(64_000)
-        val fpsAttr = if (video.fps > 0) " frameRate=\"${video.fps}\"" else ""
-        val wAttr = if (video.width > 0) " width=\"${video.width}\"" else ""
-        val hAttr = if (video.height > 0) " height=\"${video.height}\"" else ""
         val sampleRate = audio.sampleRate.coerceAtLeast(44100)
 
-        return """<?xml version="1.0" encoding="UTF-8"?>
-<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" mediaPresentationDuration="PT${dur}S" minBufferTime="PT1.5S" profiles="urn:mpeg:dash:profile:isoff-on-demand:2011">
-  <Period duration="PT${dur}S">
-    <AdaptationSet id="0" mimeType="$vMime" subsegmentAlignment="true" subsegmentStartsWithSAP="1">
-      <Representation id="${video.itag}" codecs="${xmlEscape(vCodec)}" bandwidth="$vBw"$wAttr$hAttr$fpsAttr>
+        val primaryMime = videoTracks.firstOrNull()?.mimeType?.takeIf { it.isNotBlank() } ?: "video/mp4"
+        val compatible = videoTracks
+            .filter { (it.mimeType.ifBlank { primaryMime }) == primaryMime && it.hasValidRanges }
+            .distinctBy { it.height }
+            .sortedByDescending { it.height }
+            .ifEmpty { videoTracks.take(1) }
+
+        val videoReps = compatible.joinToString("\n") { video ->
+            val vUrl = xmlEscape(video.url)
+            val vCodec = if (video.codec.isNotBlank()) video.codec else "avc1.640028"
+            val vBw = video.bitrate.coerceAtLeast(250_000)
+            val fpsAttr = if (video.fps > 0) " frameRate=\"${video.fps}\"" else ""
+            val wAttr = if (video.width > 0) " width=\"${video.width}\"" else ""
+            val hAttr = if (video.height > 0) " height=\"${video.height}\"" else ""
+            """      <Representation id="${video.itag}" codecs="${xmlEscape(vCodec)}" bandwidth="$vBw"$wAttr$hAttr$fpsAttr>
         <BaseURL>$vUrl</BaseURL>
         <SegmentBase indexRange="${video.indexStart}-${video.indexEnd}">
           <Initialization range="${video.initStart}-${video.initEnd}"/>
         </SegmentBase>
-      </Representation>
+      </Representation>"""
+        }
+
+        return """<?xml version="1.0" encoding="UTF-8"?>
+<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" mediaPresentationDuration="PT${dur}S" minBufferTime="PT1.5S" profiles="urn:mpeg:dash:profile:isoff-on-demand:2011">
+  <Period duration="PT${dur}S">
+    <AdaptationSet id="0" mimeType="$primaryMime" subsegmentAlignment="true" subsegmentStartsWithSAP="1">
+$videoReps
     </AdaptationSet>
     <AdaptationSet id="1" mimeType="$aMime" subsegmentAlignment="true" subsegmentStartsWithSAP="1">
       <Representation id="${audio.itag}" codecs="${xmlEscape(aCodec)}" bandwidth="$aBw" audioSamplingRate="$sampleRate">
@@ -993,6 +1009,47 @@ object YouTubeEngine {
     </AdaptationSet>
   </Period>
 </MPD>"""
+    }
+
+    /**
+     * Selects valid adaptive video tracks sharing one DASH `mimeType` up to [maxHeight] so
+     * ExoPlayer can switch resolutions seamlessly mid-playback using live bandwidth estimates.
+     */
+    internal fun selectAbrVideoTracks(
+        qualities: List<QualityOption>,
+        maxHeight: Int,
+        preferH264: Boolean,
+    ): List<DashSegmentInfo> {
+        val candidates = qualities.mapNotNull { opt ->
+            val v = opt.videoDash ?: return@mapNotNull null
+            if (!opt.isAdaptive || !v.hasValidRanges || opt.height <= 0 || opt.height > maxHeight) {
+                return@mapNotNull null
+            }
+            opt to v
+        }
+        if (candidates.isEmpty()) return emptyList()
+
+        val byMime = candidates.groupBy { (_, v) -> v.mimeType.ifBlank { "video/mp4" } }
+        val chosenGroup = if (preferH264) {
+            byMime.entries.firstOrNull { (mime, list) ->
+                mime == "video/mp4" && list.any { it.second.codec.startsWith("avc", ignoreCase = true) }
+            }?.value?.filter { it.second.codec.startsWith("avc", ignoreCase = true) }
+                ?.takeIf { it.isNotEmpty() }
+                ?: byMime.values.maxByOrNull { it.map { p -> p.first.height }.distinct().size }
+        } else {
+            // Prefer modern lower-bitrate codecs (WebM/VP9) when available with multiple rungs
+            byMime.entries.firstOrNull { (mime, list) ->
+                mime == "video/webm" && list.map { it.first.height }.distinct().size >= 2
+            }?.value ?: byMime.values.maxByOrNull { it.map { p -> p.first.height }.distinct().size }
+        }.orEmpty()
+
+        return chosenGroup
+            .groupBy { it.first.height }
+            .values
+            .map { sameHeight ->
+                sameHeight.minByOrNull { (_, v) -> if (v.bitrate > 0) v.bitrate else Int.MAX_VALUE }!!.second
+            }
+            .sortedByDescending { it.height }
     }
 
     private fun xmlEscape(value: String): String =

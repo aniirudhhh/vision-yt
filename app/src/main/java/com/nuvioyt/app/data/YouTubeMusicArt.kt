@@ -108,7 +108,10 @@ object YouTubeMusicArt {
      * Scans feed candidates preferring real music videos (skipping gaming/BTS/vlog/podcast reels)
      * so the Hero gets a genuine matching 1:1 album cover while keeping the real music videoId on Play.
      */
-    suspend fun resolveHero(candidates: List<VideoItem>): Pair<VideoItem, String?>? {
+    suspend fun resolveHero(
+        candidates: List<VideoItem>,
+        maxAttempts: Int = 12,
+    ): Pair<VideoItem, String?>? {
         if (candidates.isEmpty()) return null
         val lastHero = TasteStore.profile.lastHeroId
         val seenIds = TasteStore.profile.seenFeedIds.toSet()
@@ -129,7 +132,7 @@ object YouTubeMusicArt {
         val pool = musicCandidates.filter {
             MUSIC_HINT_RE.containsMatchIn(it.title) || MUSIC_HINT_RE.containsMatchIn(it.author)
         }.ifEmpty { emptyList() }
-        val rotatedPool = pool.take(12).shuffled().sortedByDescending { it.id != lastHero }
+        val rotatedPool = pool.take(12).shuffled().sortedByDescending { it.id != lastHero }.take(maxAttempts)
         for (candidate in rotatedPool) {
             val cover = findSquareCover(candidate)
             if (cover != null) {

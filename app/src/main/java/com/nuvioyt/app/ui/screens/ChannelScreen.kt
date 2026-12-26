@@ -73,6 +73,9 @@ import com.nuvioyt.app.data.VideoItem
 import com.nuvioyt.app.data.formatSubscribers
 import com.nuvioyt.app.data.formatViews
 import com.nuvioyt.app.ui.components.ConfettiBurst
+import com.nuvioyt.app.ui.components.SkeletonChannelContent
+import com.nuvioyt.app.ui.components.SkeletonVideoFeedList
+import com.nuvioyt.app.ui.components.SkeletonVideoListRows
 import com.nuvioyt.app.ui.components.VideoListRow
 import com.nuvioyt.app.ui.components.VisionIcons
 import com.nuvioyt.app.ui.nuvio.components.NuvioChip
@@ -470,9 +473,7 @@ fun ChannelScreen(
 
             if (isLoadingProfile) {
                 item(key = "channel_loading") {
-                    Box(modifier = Modifier.fillMaxWidth().padding(vertical = 48.dp), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(color = palette.accent, strokeWidth = 2.5.dp, modifier = Modifier.size(28.dp))
-                    }
+                    SkeletonChannelContent()
                 }
             } else if (errorText != null) {
                 item(key = "channel_error") {
@@ -636,9 +637,7 @@ fun ChannelScreen(
 
                     isLoadingTab -> {
                         item(key = "tab_loading") {
-                            Box(modifier = Modifier.fillMaxWidth().padding(vertical = 48.dp), contentAlignment = Alignment.Center) {
-                                CircularProgressIndicator(color = palette.accent, strokeWidth = 2.5.dp, modifier = Modifier.size(26.dp))
-                            }
+                            SkeletonVideoFeedList(count = 2)
                         }
                     }
 
@@ -738,9 +737,7 @@ fun ChannelScreen(
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
                 )
                 if (isLoadingPlaylist) {
-                    Box(modifier = Modifier.fillMaxWidth().height(160.dp), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(color = palette.accent, strokeWidth = 2.5.dp, modifier = Modifier.size(26.dp))
-                    }
+                    SkeletonVideoListRows(count = 3, modifier = Modifier.padding(vertical = 6.dp))
                 } else if (playlistVideos.isEmpty()) {
                     Box(modifier = Modifier.fillMaxWidth().height(120.dp), contentAlignment = Alignment.Center) {
                         Text("No videos found in playlist", style = MaterialTheme.typography.bodyMedium, color = palette.textMuted)

@@ -20,6 +20,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -100,6 +101,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -117,6 +119,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.foundation.text.ClickableText
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
@@ -150,15 +153,25 @@ import com.nuvioyt.app.data.formatSubscribers
 import com.nuvioyt.app.data.formatViews
 import com.nuvioyt.app.player.PlayerHost
 import com.nuvioyt.app.player.VisionRepeatMode
+import com.nuvioyt.app.ui.components.AmbientGlowLayer
 import com.nuvioyt.app.ui.components.ChaptersSheet
 import com.nuvioyt.app.ui.components.ConfettiBurst
 import com.nuvioyt.app.ui.components.DownloadQualitySheet
+import com.nuvioyt.app.ui.components.DownloadQualitySheetContent
 import com.nuvioyt.app.ui.components.SaveToPlaylistSheet
+import com.nuvioyt.app.ui.components.SaveToPlaylistSheetContent
+import com.nuvioyt.app.ui.components.SkeletonDescriptionBlock
+import com.nuvioyt.app.ui.components.SkeletonLyricsBlock
+import com.nuvioyt.app.ui.components.SkeletonVideoFeedList
 import com.nuvioyt.app.ui.components.VideoFeedCard
+import com.nuvioyt.app.ui.nuvio.components.NavbarGlassDivider
 import com.nuvioyt.app.ui.nuvio.components.NuvioFloatingBottomSheet
 import com.nuvioyt.app.ui.nuvio.components.NuvioSheetActionRow
+import com.nuvioyt.app.ui.nuvio.components.NuvioSheetPageHeader
+import com.nuvioyt.app.ui.nuvio.components.NuvioSheetPageTransition
 import com.nuvioyt.app.ui.nuvio.theme.NuvioRadius
 import com.nuvioyt.app.ui.nuvio.theme.NuvioSurfaceEdge
+import com.nuvioyt.app.ui.nuvio.theme.RobotoCondensed
 import com.nuvioyt.app.ui.nuvio.theme.nuvioPalette
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.CancellationException
@@ -167,6 +180,10 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
+
+private enum class PlayerSettingsPage { ROOT, QUALITY, SPEED, DOWNLOAD, SLEEP_TIMER, QUEUE }
+private enum class VideoMorePage { ROOT, SAVE_PLAYLIST, DOWNLOAD }
+private enum class PlayerBottomPanel { DETAILS, LYRICS, DESCRIPTION, COMMENTS }
 
 private val SpeedOptions = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f)
 private val MiniWidth = 188.dp
@@ -233,6 +250,12 @@ fun PlayerScreen(
 
     // Unified morph progress: 0f = floating mini-player, 1f = full player
     val expandAnim = remember { Animatable(if (host.isMinimized) 0f else 0f) }
+    val fullscreenPushUpAnim = remember { Animatable(0f) }
+    val fullscreenPullDownAnim = remember { Animatable(0f) }
+    LaunchedEffect(isLandscape) {
+        fullscreenPushUpAnim.snapTo(0f)
+        fullscreenPullDownAnim.snapTo(0f)
+    }
     // Draggable mini-player extra offset (snaps cleanly to left/right edge)
     val miniDockRight = remember { mutableStateOf(true) }
     val miniExtraX = remember { Animatable(0f) }
@@ -329,6 +352,7 @@ fun PlayerScreen(
     }
     var selectedChipId by remember(currentItem.id) { mutableStateOf(relatedChips.firstOrNull()?.id ?: "all") }
     var watchNextVideos by remember(currentItem.id) { mutableStateOf<List<VideoItem>>(emptyList()) }
+    var isLoadingWatchNext by remember(currentItem.id) { mutableStateOf(true) }
     var nextRelatedToken by remember(currentItem.id) { mutableStateOf<String?>(null) }
     var isLoadingMoreRelated by remember(currentItem.id) { mutableStateOf(false) }
     val requestedRelatedTokens = remember(currentItem.id) { mutableSetOf<String>() }
@@ -344,21 +368,26 @@ fun PlayerScreen(
 
     // Fetch real YouTube Watch-Next filter chips (`All`, `From <Channel>`, `Related`, `For you`, topics)
     LaunchedEffect(currentItem.id) {
-        val payload = RelatedVideosClient.fetchWatchNext(
-            videoId = currentItem.id,
-            author = relatedAuthor,
-            title = relatedTitle,
-        )
-        if (payload.chips.isNotEmpty()) {
-            relatedChips = payload.chips
-            if (payload.chips.none { it.id == selectedChipId }) {
-                selectedChipId = payload.chips.first().id
+        isLoadingWatchNext = true
+        try {
+            val payload = RelatedVideosClient.fetchWatchNext(
+                videoId = currentItem.id,
+                author = relatedAuthor,
+                title = relatedTitle,
+            )
+            if (payload.chips.isNotEmpty()) {
+                relatedChips = payload.chips
+                if (payload.chips.none { it.id == selectedChipId }) {
+                    selectedChipId = payload.chips.first().id
+                }
             }
+            if (payload.videos.isNotEmpty()) {
+                watchNextVideos = payload.videos
+            }
+            nextRelatedToken = payload.continuationToken
+        } finally {
+            isLoadingWatchNext = false
         }
-        if (payload.videos.isNotEmpty()) {
-            watchNextVideos = payload.videos
-        }
-        nextRelatedToken = payload.continuationToken
     }
 
     // Combined "All" pool (prefers real Watch-Next items, falls back to bundle/queue related)
@@ -532,6 +561,10 @@ fun PlayerScreen(
     BackHandler(enabled = !isInPip && !host.isMinimized) {
         when {
             showWatchPartySheet && isLandscape -> showWatchPartySheet = false
+            showQueueSheet && isLandscape -> showQueueSheet = false
+            !isLandscape && showCommentsSheet -> showCommentsSheet = false
+            !isLandscape && showDescriptionSheet -> showDescriptionSheet = false
+            !isLandscape && showLyricsPanel -> showLyricsPanel = false
             isLocked -> {
                 controlsVisible = true
                 bumpInteraction()
@@ -583,6 +616,8 @@ fun PlayerScreen(
         formatViews(host.bundle?.views ?: currentItem.views)
     }
 
+    var playerViewRef by remember { mutableStateOf<PlayerView?>(null) }
+
     // Single shared TextureView-backed PlayerView (razor-sharp rounded corners during morph!)
     val sharedPlayerView: @Composable () -> Unit = {
         AndroidView(
@@ -590,9 +625,11 @@ fun PlayerScreen(
                 (LayoutInflater.from(ctx).inflate(R.layout.vision_player_view, null, false) as PlayerView).apply {
                     player = exoPlayer
                     useController = false
+                    playerViewRef = this
                 }
             },
             update = { view ->
+                if (playerViewRef !== view) playerViewRef = view
                 if (view.player !== exoPlayer) view.player = exoPlayer
                 view.setResizeMode(
                     when {
@@ -602,6 +639,9 @@ fun PlayerScreen(
                         else -> AspectRatioFrameLayout.RESIZE_MODE_FIT
                     },
                 )
+            },
+            onRelease = { view ->
+                if (playerViewRef === view) playerViewRef = null
             },
             modifier = Modifier.fillMaxSize(),
         )
@@ -628,6 +668,22 @@ fun PlayerScreen(
                     .weight(1f)
                     .fillMaxHeight()
                     .background(Color.Black)
+                    .graphicsLayer {
+                        val pull = fullscreenPullDownAnim.value.coerceIn(0f, 1f)
+                        if (pull > 0f) {
+                            val s = 1f - pull * 0.08f
+                            scaleX = s
+                            scaleY = s
+                            translationY = pull * 64.dp.toPx()
+                            shape = RoundedCornerShape((pull * 18f).dp)
+                            clip = true
+                        } else {
+                            scaleX = 1f
+                            scaleY = 1f
+                            translationY = 0f
+                            clip = false
+                        }
+                    }
                 .pointerInput(isLocked) {
                     detectTapGestures(
                         onPress = {
@@ -752,15 +808,31 @@ fun PlayerScreen(
                                     gestureFeedback = NuvioGestureFeedback.Volume(next)
                                     feedbackTick++
                                 }
-                                4 -> Unit
+                                4 -> {
+                                    val progress = (totalDy / (h * 0.28f)).coerceIn(0f, 1f)
+                                    scope.launch { fullscreenPullDownAnim.snapTo(progress) }
+                                }
                             }
                             change.consume()
                         }
                         if (mode == 1 && !holdSpeedActive) host.seekTo(previewPos)
-                        if (mode == 4 && totalDy >= h * 0.16f) {
-                            controlsVisible = true
-                            bumpInteraction()
-                            setFullscreen(false)
+                        if (mode == 4) {
+                            if (totalDy >= h * 0.16f) {
+                                scope.launch {
+                                    fullscreenPullDownAnim.animateTo(1f, tween(130))
+                                    controlsVisible = true
+                                    bumpInteraction()
+                                    setFullscreen(false)
+                                    fullscreenPullDownAnim.snapTo(0f)
+                                }
+                            } else {
+                                scope.launch {
+                                    fullscreenPullDownAnim.animateTo(
+                                        0f,
+                                        spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+                                    )
+                                }
+                            }
                         }
                     }
                 },
@@ -830,7 +902,11 @@ fun PlayerScreen(
                     onSkipPrevious = { host.skipPrevious() },
                     onSkipNext = { host.skipNext() },
                     onSettingsClick = { showPlayerSettingsSheet = true },
-                    onPartyClick = { showWatchPartySheet = !showWatchPartySheet },
+                    onPartyClick = {
+                        val next = !showWatchPartySheet
+                        if (next) showQueueSheet = false
+                        showWatchPartySheet = next
+                    },
                     partyActive = partyState.session != null,
                     onChaptersClick = { showChaptersSheet = true },
                     onQualityClick = { showQualitySheet = true },
@@ -840,14 +916,18 @@ fun PlayerScreen(
                         resizeMode = resizeMode.next()
                         showTransientFeedback(NuvioGestureFeedback.TextFeedback(message = resizeMode.label))
                     },
-                    onQueueClick = { showQueueSheet = true },
+                    onQueueClick = {
+                        val next = !showQueueSheet
+                        if (next) showWatchPartySheet = false
+                        showQueueSheet = next
+                    },
                     onSaveClick = { host.toggleSaved() },
                     onFullscreenToggle = { setFullscreen(false) },
                     onRuntimeClick = { showRemainingTime = !showRemainingTime },
                     onScrubChange = { pos -> scrubPosMs = pos; bumpInteraction() },
                     onScrubFinished = { pos -> host.seekTo(pos); scrubPosMs = null; bumpInteraction() },
                     horizontalPadding = 20.dp,
-                    modifier = safeMod,
+                    contentSafeModifier = safeMod,
                 )
             }
         }
@@ -887,7 +967,7 @@ fun PlayerScreen(
                             putExtra(Intent.EXTRA_SUBJECT, "Watch Party: ${currentItem.title}")
                             putExtra(
                                 Intent.EXTRA_TEXT,
-                                "Join my Nuvio Watch Party with code $code.\n${currentItem.title}\nhttps://youtu.be/${currentItem.id}",
+                                "Join my VISION Watch Party with code $code.\n${currentItem.title}\nhttps://youtu.be/${currentItem.id}",
                             )
                         }
                         context.startActivity(Intent.createChooser(sendIntent, "Share Watch Party"))
@@ -896,6 +976,34 @@ fun PlayerScreen(
                         .width(landscapePartyPanelWidth)
                         .fillMaxHeight(),
                 )
+            }
+            AnimatedVisibility(
+                visible = showQueueSheet && !showWatchPartySheet,
+                enter = fadeIn(tween(160)) + expandHorizontally(
+                    expandFrom = Alignment.End,
+                    animationSpec = tween(220),
+                ),
+                exit = fadeOut(tween(120)) + shrinkHorizontally(
+                    shrinkTowards = Alignment.End,
+                    animationSpec = tween(180),
+                ),
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(topStart = 22.dp, bottomStart = 22.dp),
+                    color = palette.surfaceSheet,
+                    border = BorderStroke(0.75.dp, palette.borderDefault),
+                    modifier = Modifier
+                        .width(landscapePartyPanelWidth)
+                        .fillMaxHeight(),
+                ) {
+                    QueueSheetPageContent(
+                        host = host,
+                        onBack = null,
+                        onClose = { showQueueSheet = false },
+                        fillHeight = true,
+                        onPlaySelected = {},
+                    )
+                }
             }
         }
     } else {
@@ -935,52 +1043,19 @@ fun PlayerScreen(
                         .graphicsLayer { alpha = expandAnim.value.coerceIn(0f, 1f) }
                         .background(palette.background),
                 ) {
-                    if (appSettings.ambientMode && showAmbientLayer) {
-                        val ambientUrl = remember(currentItem.id, currentItem.thumbnail) {
-                            if (currentItem.id.length == 11) {
-                                "https://i.ytimg.com/vi/${currentItem.id}/hqdefault.jpg"
-                            } else {
-                                currentItem.thumbnail
-                            }
-                        }
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(statusTop + fullVideoH + 220.dp)
-                                .graphicsLayer {
-                                    alpha = ((expandAnim.value - 0.72f) / 0.28f).coerceIn(0f, 1f) * 0.46f
-                                },
-                        ) {
-                            AsyncImage(
-                                model = ambientUrl,
-                                contentDescription = null,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .graphicsLayer {
-                                        scaleX = 1.35f
-                                        scaleY = 1.35f
-                                    }
-                                    .then(
-                                        if (android.os.Build.VERSION.SDK_INT >= 31) Modifier.blur(56.dp)
-                                        else Modifier
-                                    ),
-                            )
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .background(
-                                        Brush.verticalGradient(
-                                            colors = listOf(
-                                                palette.background.copy(alpha = 0.55f),
-                                                Color.Transparent,
-                                                palette.background.copy(alpha = 0.72f),
-                                                palette.background,
-                                            ),
-                                        ),
-                                    ),
-                            )
-                        }
+                    if (appSettings.ambientMode && showAmbientLayer &&
+                        !showLyricsPanel && !showCommentsSheet && !showDescriptionSheet
+                    ) {
+                        AmbientGlowLayer(
+                            videoId = currentItem.id,
+                            thumbnailUrl = currentItem.thumbnail,
+                            playerView = playerViewRef,
+                            isPlaying = host.isPlaying,
+                            statusTop = statusTop,
+                            videoHeight = fullVideoH,
+                            backgroundColor = palette.background,
+                            alphaProvider = { ((expandAnim.value - 0.72f) / 0.28f).coerceIn(0f, 1f) },
+                        )
                     }
                 }
             }
@@ -988,9 +1063,35 @@ fun PlayerScreen(
             // Portrait bottom area: pure draw-phase translationY + alpha (ZERO relayout during morph!)
             if (showDetailsLayer) {
                 val detailsHeight = (screenH - statusTop - fullVideoH).coerceAtLeast(100.dp)
+                val activeBottomPanel = when {
+                    showLyricsPanel -> PlayerBottomPanel.LYRICS
+                    showCommentsSheet -> PlayerBottomPanel.COMMENTS
+                    showDescriptionSheet -> PlayerBottomPanel.DESCRIPTION
+                    else -> PlayerBottomPanel.DETAILS
+                }
                 AnimatedContent(
-                    targetState = showLyricsPanel,
-                    transitionSpec = { fadeIn() togetherWith fadeOut() },
+                    targetState = activeBottomPanel,
+                    transitionSpec = {
+                        val isSlidePanel: (PlayerBottomPanel) -> Boolean = {
+                            it == PlayerBottomPanel.LYRICS || it == PlayerBottomPanel.DESCRIPTION
+                        }
+                        val sheetEase = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
+                        when {
+                            initialState == PlayerBottomPanel.DETAILS && isSlidePanel(targetState) -> {
+                                (slideInVertically(tween(300, easing = sheetEase)) { it } togetherWith
+                                    fadeOut(tween(1, delayMillis = 300))).apply {
+                                    targetContentZIndex = 1f
+                                }
+                            }
+                            isSlidePanel(initialState) && targetState == PlayerBottomPanel.DETAILS -> {
+                                (fadeIn(tween(1)) togetherWith
+                                    slideOutVertically(tween(260, easing = FastOutLinearInEasing)) { it }).apply {
+                                    targetContentZIndex = -1f
+                                }
+                            }
+                            else -> fadeIn() togetherWith fadeOut()
+                        }
+                    },
                     label = "player_bottom_panel",
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1001,18 +1102,62 @@ fun PlayerScreen(
                             val curY = floatLerp(miniBaseYPx, fullYPx, e) + miniExtraY.value * (1f - e)
                             translationY = curY + fullVideoHPx * curScale
                             alpha = ((e - 0.35f) / 0.65f).coerceIn(0f, 1f)
-                        },
-                ) { showingLyrics ->
-                    if (showingLyrics) {
-                        SyncedLyricsPanel(
-                            lyrics = lyricsResult,
-                            isLoading = isLoadingLyrics,
-                            positionMs = host.positionMs,
+                        }
+                        .clipToBounds(),
+                ) { bottomPanel ->
+                    when (bottomPanel) {
+                    PlayerBottomPanel.LYRICS -> SyncedLyricsPanel(
+                        lyrics = lyricsResult,
+                        isLoading = isLoadingLyrics,
+                        positionMs = host.positionMs,
+                        bottomPadding = navBottom + 16.dp,
+                        onSeek = { targetMs -> host.seekTo(targetMs) },
+                        onClose = { showLyricsPanel = false },
+                    )
+                    PlayerBottomPanel.DESCRIPTION -> {
+                        val panelShape = RoundedCornerShape(topStart = 15.dp, topEnd = 15.dp)
+                        VideoDescriptionPanelContent(
+                            title = host.bundle?.title ?: currentItem.title,
+                            author = host.bundle?.author?.ifBlank { currentItem.author } ?: currentItem.author,
+                            views = host.bundle?.views ?: currentItem.views,
+                            durationSec = host.bundle?.durationSec ?: currentItem.durationSec,
+                            qualityLabel = if (host.bundle?.isLive == true) "LIVE" else qualityBadge.orEmpty(),
+                            rawDescription = host.bundle?.description.orEmpty(),
+                            isLoading = host.isLoadingStream && host.bundle == null,
                             bottomPadding = navBottom + 16.dp,
-                            onSeek = { targetMs -> host.seekTo(targetMs) },
-                            onClose = { showLyricsPanel = false },
+                            onClose = { showDescriptionSheet = false },
+                            onSeek = { targetMs ->
+                                showDescriptionSheet = false
+                                host.seekTo(targetMs)
+                            },
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(panelShape)
+                                .background(palette.surfaceSheet),
                         )
-                    } else {
+                    }
+                    PlayerBottomPanel.COMMENTS -> {
+                        val panelShape = RoundedCornerShape(topStart = 15.dp, topEnd = 15.dp)
+                        CommentsPanelContent(
+                            videoId = currentItem.id,
+                            bottomPadding = navBottom + 16.dp,
+                            onClose = { showCommentsSheet = false },
+                            onSeek = { targetMs ->
+                                showCommentsSheet = false
+                                host.seekTo(targetMs)
+                            },
+                            onOpenChannel = { ch ->
+                                showCommentsSheet = false
+                                host.minimize()
+                                onOpenChannel(ch)
+                            },
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(panelShape)
+                                .background(palette.surfaceSheet),
+                        )
+                    }
+                    PlayerBottomPanel.DETAILS -> {
                         LazyColumn(
                             state = portraitListState,
                             contentPadding = PaddingValues(bottom = navBottom + 24.dp),
@@ -1034,14 +1179,23 @@ fun PlayerScreen(
                                         .fillMaxWidth()
                                         .padding(horizontal = 12.dp)
                                         .clip(RoundedCornerShape(10.dp))
-                                        .clickable { showDescriptionSheet = true }
+                                        .clickable {
+                                            showLyricsPanel = false
+                                            showCommentsSheet = false
+                                            showDescriptionSheet = true
+                                        }
                                         .padding(horizontal = 4.dp, vertical = 2.dp),
                                 ) {
                                     Text(
                                         text = host.bundle?.title ?: currentItem.title,
-                                        style = MaterialTheme.typography.titleLarge.copy(fontSize = 17.sp),
+                                        style = MaterialTheme.typography.titleLarge.copy(
+                                            fontFamily = RobotoCondensed,
+                                            fontSize = 20.sp,
+                                            lineHeight = 24.sp,
+                                            fontWeight = FontWeight.Bold,
+                                        ),
                                         color = palette.textPrimary,
-                                        maxLines = 2,
+                                        maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
                                     Spacer(Modifier.height(5.dp))
@@ -1301,7 +1455,15 @@ fun PlayerScreen(
                                             .clip(pillShape)
                                             .background(bgColor)
                                             .border(0.75.dp, borderColor, pillShape)
-                                            .clickable { selectedChipId = chip.id }
+                                            .clickable {
+                                                if (chip.id != selectedChipId) {
+                                                    if (chip.kind != RelatedChipKind.ALL) {
+                                                        chipFilteredVideos = null
+                                                        isLoadingChipVideos = true
+                                                    }
+                                                    selectedChipId = chip.id
+                                                }
+                                            }
                                             .padding(horizontal = 12.dp, vertical = 8.dp),
                                     ) {
                                         Text(
@@ -1318,18 +1480,15 @@ fun PlayerScreen(
                         }
                     }
 
-                    if (isLoadingChipVideos && displayedRelatedVideos.isEmpty()) {
+                    val isAllChipActive = activeChip == null || activeChip.kind == RelatedChipKind.ALL
+                    val isLoadingRelated = displayedRelatedVideos.isEmpty() && (
+                        isLoadingChipVideos ||
+                            (!isAllChipActive && chipFilteredVideos == null) ||
+                            (isAllChipActive && (isLoadingWatchNext || host.isLoadingStream))
+                        )
+                    if (isLoadingRelated) {
                         item(key = "related_loading") {
-                            Box(
-                                modifier = Modifier.fillMaxWidth().padding(vertical = 36.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                CircularProgressIndicator(
-                                    color = palette.accent,
-                                    strokeWidth = 2.dp,
-                                    modifier = Modifier.size(24.dp),
-                                )
-                            }
+                            SkeletonVideoFeedList(count = 2)
                         }
                     } else if (displayedRelatedVideos.isEmpty()) {
                         item(key = "related_empty") {
@@ -1394,6 +1553,7 @@ fun PlayerScreen(
                     }
                 }
             }
+            }
 
             // THE SINGLE LIVE CONSTANT-SIZE GPU-SCALED VIDEO BOX
             // Pure GPU matrix transform (scaleX/scaleY + translationX/translationY) — ZERO TextureView resize!
@@ -1403,14 +1563,22 @@ fun PlayerScreen(
                     .height(fullVideoH)
                     .graphicsLayer {
                         val e = expandAnim.value.coerceIn(0f, 1f)
-                        val curScale = floatLerp(miniScale, 1f, e)
+                        val push = if (e >= 0.99f) fullscreenPushUpAnim.value.coerceIn(0f, 1f) else 0f
+                        val pushScale = 1f + push * 0.045f
+                        val curScale = floatLerp(miniScale, 1f, e) * pushScale
                         transformOrigin = TransformOrigin(0f, 0f)
                         scaleX = curScale
                         scaleY = curScale
-                        translationX = floatLerp(miniBaseXPx, 0f, e) + miniExtraX.value * (1f - e)
-                        translationY = floatLerp(miniBaseYPx, fullYPx, e) + miniExtraY.value * (1f - e)
-                        shape = if (e >= 0.99f) RectangleShape else miniRoundedShape
-                        clip = e < 0.99f
+                        translationX = floatLerp(miniBaseXPx, 0f, e) + miniExtraX.value * (1f - e) -
+                            (size.width * (pushScale - 1f) / 2f)
+                        translationY = floatLerp(miniBaseYPx, fullYPx, e) + miniExtraY.value * (1f - e) -
+                            push * 34.dp.toPx()
+                        shape = when {
+                            e < 0.99f -> miniRoundedShape
+                            push > 0f -> RoundedCornerShape((push * 12f).dp)
+                            else -> RectangleShape
+                        }
+                        clip = e < 0.99f || push > 0f
                         shadowElevation = if (e < 0.96f) lerp(14.dp, 0.dp, e).toPx() else 0f
                     }
                     .background(Color.Black)
@@ -1560,7 +1728,10 @@ fun PlayerScreen(
                                             val nextExpand = (1f - (totalDy / collapseDistancePx)).coerceIn(0f, 1f)
                                             scope.launch { expandAnim.snapTo(nextExpand) }
                                         }
-                                        3 -> Unit
+                                        3 -> {
+                                            val progress = (-totalDy / (h * 0.28f)).coerceIn(0f, 1f)
+                                            scope.launch { fullscreenPushUpAnim.snapTo(progress) }
+                                        }
                                     }
                                     change.consume()
                                 }
@@ -1581,9 +1752,20 @@ fun PlayerScreen(
                                     }
                                     3 -> {
                                         if (totalDy <= -h * 0.16f && expandAnim.value > 0.9f) {
-                                            controlsVisible = true
-                                            bumpInteraction()
-                                            setFullscreen(true)
+                                            scope.launch {
+                                                fullscreenPushUpAnim.animateTo(1f, tween(120))
+                                                controlsVisible = true
+                                                bumpInteraction()
+                                                setFullscreen(true)
+                                                fullscreenPushUpAnim.snapTo(0f)
+                                            }
+                                        } else {
+                                            scope.launch {
+                                                fullscreenPushUpAnim.animateTo(
+                                                    0f,
+                                                    spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow),
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -1931,7 +2113,7 @@ fun PlayerScreen(
         }
     }
 
-    if (showDescriptionSheet) {
+    if (showDescriptionSheet && isLandscape) {
         VideoDescriptionSheet(
             title = host.bundle?.title ?: currentItem.title,
             author = host.bundle?.author?.ifBlank { currentItem.author } ?: currentItem.author,
@@ -1951,90 +2133,115 @@ fun PlayerScreen(
         val isDl = completedDownloads.any { it.video.id == currentItem.id }
         val activeDl = activeDownloads[currentItem.id]
         val moreMaxH = if (isLandscape) (configuration.screenHeightDp.dp - 28.dp).coerceAtLeast(180.dp) else 420.dp
+        var morePage by remember { mutableStateOf(VideoMorePage.ROOT) }
         NuvioFloatingBottomSheet(
-            onDismissRequest = { showVideoMoreSheet = false },
+            onDismissRequest = {
+                morePage = VideoMorePage.ROOT
+                showVideoMoreSheet = false
+            },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = moreMaxH)
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                PlayerSettingsRow(
-                    icon = if (isSavedAnywhere) VisionIcons.Check else VisionIcons.Bookmark,
-                    label = if (isSavedAnywhere) "Saved to playlist" else "Save to playlist",
-                    value = if (isSavedAnywhere) "Saved" else "",
-                    accentValue = isSavedAnywhere,
-                    onClick = {
-                        showVideoMoreSheet = false
-                        showSavePlaylistSheet = true
-                    },
-                )
-                PlayerSettingsRow(
-                    icon = VisionIcons.Comments,
-                    label = "Comments",
-                    value = "",
-                    onClick = {
-                        showVideoMoreSheet = false
-                        showCommentsSheet = true
-                    },
-                )
-                PlayerSettingsRow(
-                    icon = VisionIcons.Account,
-                    label = "Watch Party",
-                    value = partyState.session?.let { "Room ${it.room.code}" }.orEmpty(),
-                    accentValue = partyState.session != null,
-                    onClick = {
-                        showVideoMoreSheet = false
-                        showWatchPartySheet = true
-                    },
-                )
-                if (appSettings.showLyricsButton) {
-                    PlayerSettingsRow(
-                        icon = VisionIcons.Lyrics,
-                        label = "Lyrics",
-                        value = if (showLyricsPanel) "Open" else "",
-                        accentValue = showLyricsPanel,
-                        onClick = {
-                            showVideoMoreSheet = false
-                            likeBurstKey = 0
-                            subBurstKey = 0
-                            showLyricsPanel = true
-                        },
+            BackHandler(enabled = morePage != VideoMorePage.ROOT) {
+                morePage = VideoMorePage.ROOT
+            }
+            NuvioSheetPageTransition(
+                targetState = morePage,
+                depthOf = { if (it == VideoMorePage.ROOT) 0 else 1 },
+            ) { page ->
+                when (page) {
+                    VideoMorePage.ROOT -> Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = moreMaxH)
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        PlayerSettingsRow(
+                            icon = if (isSavedAnywhere) VisionIcons.Check else VisionIcons.Bookmark,
+                            label = if (isSavedAnywhere) "Saved to playlist" else "Save to playlist",
+                            value = if (isSavedAnywhere) "Saved" else "",
+                            accentValue = isSavedAnywhere,
+                            onClick = { morePage = VideoMorePage.SAVE_PLAYLIST },
+                        )
+                        PlayerSettingsRow(
+                            icon = VisionIcons.Comments,
+                            label = "Comments",
+                            value = "",
+                            onClick = {
+                                showVideoMoreSheet = false
+                                showLyricsPanel = false
+                                showDescriptionSheet = false
+                                showCommentsSheet = true
+                            },
+                        )
+                        PlayerSettingsRow(
+                            icon = VisionIcons.Account,
+                            label = "Watch Party",
+                            value = partyState.session?.let { "Room ${it.room.code}" }.orEmpty(),
+                            accentValue = partyState.session != null,
+                            onClick = {
+                                showVideoMoreSheet = false
+                                showWatchPartySheet = true
+                            },
+                        )
+                        if (appSettings.showLyricsButton) {
+                            PlayerSettingsRow(
+                                icon = VisionIcons.Lyrics,
+                                label = "Lyrics",
+                                value = if (showLyricsPanel) "Open" else "",
+                                accentValue = showLyricsPanel,
+                                onClick = {
+                                    showVideoMoreSheet = false
+                                    showCommentsSheet = false
+                                    showDescriptionSheet = false
+                                    likeBurstKey = 0
+                                    subBurstKey = 0
+                                    showLyricsPanel = true
+                                },
+                            )
+                        }
+                        if (host.bundle?.isLive != true) {
+                            PlayerSettingsRow(
+                                icon = if (isDl) VisionIcons.Check else VisionIcons.Download,
+                                label = if (isDl) "Downloaded" else "Download",
+                                value = when {
+                                    activeDl != null && activeDl.error == null ->
+                                        activeDl.progress?.let { "${(it * 100f).toInt()}%" } ?: "…"
+                                    isDl -> "Offline"
+                                    else -> ""
+                                },
+                                accentValue = isDl,
+                                onClick = { morePage = VideoMorePage.DOWNLOAD },
+                            )
+                        }
+                        if (host.chapters.isNotEmpty()) {
+                            PlayerSettingsRow(
+                                icon = VisionIcons.Chapters,
+                                label = "Chapters",
+                                value = "${host.chapters.size}",
+                                onClick = {
+                                    showVideoMoreSheet = false
+                                    showChaptersSheet = true
+                                },
+                            )
+                        }
+                        Spacer(Modifier.height(2.dp))
+                    }
+
+                    VideoMorePage.SAVE_PLAYLIST -> SaveToPlaylistSheetContent(
+                        video = currentItem,
+                        onDismiss = { showVideoMoreSheet = false },
+                        onBack = { morePage = VideoMorePage.ROOT },
+                    )
+
+                    VideoMorePage.DOWNLOAD -> DownloadQualitySheetContent(
+                        video = currentItem,
+                        bundle = host.bundle,
+                        onDismiss = { showVideoMoreSheet = false },
+                        onBack = { morePage = VideoMorePage.ROOT },
                     )
                 }
-                if (host.bundle?.isLive != true) {
-                    PlayerSettingsRow(
-                        icon = if (isDl) VisionIcons.Check else VisionIcons.Download,
-                        label = if (isDl) "Downloaded" else "Download",
-                        value = when {
-                            activeDl != null && activeDl.error == null ->
-                                activeDl.progress?.let { "${(it * 100f).toInt()}%" } ?: "…"
-                            isDl -> "Offline"
-                            else -> ""
-                        },
-                        accentValue = isDl,
-                        onClick = {
-                            showVideoMoreSheet = false
-                            showDownloadSheet = true
-                        },
-                    )
-                }
-                if (host.chapters.isNotEmpty()) {
-                    PlayerSettingsRow(
-                        icon = VisionIcons.Chapters,
-                        label = "Chapters",
-                        value = "${host.chapters.size}",
-                        onClick = {
-                            showVideoMoreSheet = false
-                            showChaptersSheet = true
-                        },
-                    )
-                }
-                Spacer(Modifier.height(2.dp))
             }
         }
     }
@@ -2072,7 +2279,7 @@ fun PlayerScreen(
                     putExtra(Intent.EXTRA_SUBJECT, "Watch Party: ${currentItem.title}")
                     putExtra(
                         Intent.EXTRA_TEXT,
-                        "Join my Nuvio Watch Party with code $code.\n${currentItem.title}\nhttps://youtu.be/${currentItem.id}",
+                        "Join my VISION Watch Party with code $code.\n${currentItem.title}\nhttps://youtu.be/${currentItem.id}",
                     )
                 }
                 context.startActivity(Intent.createChooser(sendIntent, "Share Watch Party"))
@@ -2084,124 +2291,170 @@ fun PlayerScreen(
         val isDl = completedDownloads.any { it.video.id == currentItem.id }
         val activeDl = activeDownloads[currentItem.id]
         val sheetMaxH = if (isLandscape) (configuration.screenHeightDp.dp - 28.dp).coerceAtLeast(180.dp) else 460.dp
+        var settingsPage by remember { mutableStateOf(PlayerSettingsPage.ROOT) }
         NuvioFloatingBottomSheet(
-            onDismissRequest = { showPlayerSettingsSheet = false },
+            onDismissRequest = {
+                settingsPage = PlayerSettingsPage.ROOT
+                showPlayerSettingsSheet = false
+            },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = sheetMaxH)
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Text(
-                    text = "Settings",
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = palette.textPrimary,
-                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
-                )
+            BackHandler(enabled = settingsPage != PlayerSettingsPage.ROOT) {
+                settingsPage = PlayerSettingsPage.ROOT
+            }
+            NuvioSheetPageTransition(
+                targetState = settingsPage,
+                depthOf = { if (it == PlayerSettingsPage.ROOT) 0 else 1 },
+            ) { page ->
+                when (page) {
+                    PlayerSettingsPage.ROOT -> Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = sheetMaxH)
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = "Settings",
+                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = palette.textPrimary,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                        )
 
-                // Group 1: Playback controls
-                PlayerSettingsRow(
-                    icon = VisionIcons.Quality,
-                    label = "Quality",
-                    value = host.selectedQuality?.let { "${it.label}" } ?: "Auto",
-                    onClick = {
-                        showPlayerSettingsSheet = false
-                        showQualitySheet = true
-                    },
-                )
-                PlayerSettingsRow(
-                    icon = VisionIcons.Speed,
-                    label = "Playback speed",
-                    value = formatSpeedLabel(host.playbackSpeed),
-                    onClick = {
-                        showPlayerSettingsSheet = false
-                        showSpeedSheet = true
-                    },
-                )
-                if (host.bundle?.isLive != true) {
-                    PlayerSettingsRow(
-                        icon = if (isDl) VisionIcons.Check else VisionIcons.Download,
-                        label = if (isDl) "Downloaded" else "Download",
-                        value = when {
-                            activeDl != null && activeDl.error == null ->
-                                activeDl.progress?.let { "${(it * 100f).toInt()}%" } ?: "…"
-                            isDl -> "Offline"
-                            else -> ""
-                        },
-                        accentValue = isDl,
-                        onClick = {
+                        // Group 1: Playback controls
+                        PlayerSettingsRow(
+                            icon = VisionIcons.Quality,
+                            label = "Quality",
+                            value = when {
+                                host.isAutoQuality && host.activeAutoHeight > 0 -> "Auto · ${host.activeAutoHeight}p"
+                                host.isAutoQuality -> "Auto"
+                                else -> host.selectedQuality?.label ?: "Auto"
+                            },
+                            onClick = { settingsPage = PlayerSettingsPage.QUALITY },
+                        )
+                        PlayerSettingsRow(
+                            icon = VisionIcons.Speed,
+                            label = "Playback speed",
+                            value = formatSpeedLabel(host.playbackSpeed),
+                            onClick = { settingsPage = PlayerSettingsPage.SPEED },
+                        )
+                        if (host.bundle?.isLive != true) {
+                            PlayerSettingsRow(
+                                icon = if (isDl) VisionIcons.Check else VisionIcons.Download,
+                                label = if (isDl) "Downloaded" else "Download",
+                                value = when {
+                                    activeDl != null && activeDl.error == null ->
+                                        activeDl.progress?.let { "${(it * 100f).toInt()}%" } ?: "…"
+                                    isDl -> "Offline"
+                                    else -> ""
+                                },
+                                accentValue = isDl,
+                                onClick = { settingsPage = PlayerSettingsPage.DOWNLOAD },
+                            )
+                        }
+                        PlayerSettingsRow(
+                            icon = VisionIcons.History,
+                            label = "Sleep timer",
+                            value = if (host.sleepTimerRemainingSec == 0) "Off" else host.sleepTimerLabel,
+                            accentValue = host.sleepTimerRemainingSec != 0,
+                            onClick = { settingsPage = PlayerSettingsPage.SLEEP_TIMER },
+                        )
+
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 6.dp, vertical = 4.dp)
+                                .height(0.5.dp)
+                                .background(NavbarGlassDivider),
+                        )
+
+                        // Group 2: Clean On/Off toggles (no heavy highlight slabs!)
+                        PlayerSettingsToggleRow(
+                            icon = VisionIcons.Palette,
+                            label = "Ambient mode",
+                            checked = appSettings.ambientMode,
+                            onToggle = { AppSettingsStore.update { it.copy(ambientMode = !it.ambientMode) } },
+                        )
+                        PlayerSettingsToggleRow(
+                            icon = VisionIcons.Feed,
+                            label = "SponsorBlock",
+                            checked = appSettings.sponsorBlockEnabled,
+                            onToggle = { AppSettingsStore.update { it.copy(sponsorBlockEnabled = !it.sponsorBlockEnabled) } },
+                        )
+
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 6.dp, vertical = 4.dp)
+                                .height(0.5.dp)
+                                .background(NavbarGlassDivider),
+                        )
+
+                        // Group 3: Navigation
+                        if (host.chapters.isNotEmpty()) {
+                            PlayerSettingsRow(
+                                icon = VisionIcons.Chapters,
+                                label = "Chapters",
+                                value = "${host.chapters.size}",
+                                onClick = {
+                                    showPlayerSettingsSheet = false
+                                    showChaptersSheet = true
+                                },
+                            )
+                        }
+                        PlayerSettingsRow(
+                            icon = VisionIcons.Playlist,
+                            label = "Up Next queue",
+                            value = "${host.queue.size}",
+                            onClick = {
+                                if (isLandscape) {
+                                    showPlayerSettingsSheet = false
+                                    showWatchPartySheet = false
+                                    showQueueSheet = true
+                                } else {
+                                    settingsPage = PlayerSettingsPage.QUEUE
+                                }
+                            },
+                        )
+                        Spacer(Modifier.height(2.dp))
+                    }
+
+                    PlayerSettingsPage.QUALITY -> QualitySheetPageContent(
+                        host = host,
+                        currentPositionMs = { exoPlayer.currentPosition },
+                        onBack = { settingsPage = PlayerSettingsPage.ROOT },
+                        onSelected = { settingsPage = PlayerSettingsPage.ROOT },
+                    )
+
+                    PlayerSettingsPage.SPEED -> SpeedSheetPageContent(
+                        host = host,
+                        onBack = { settingsPage = PlayerSettingsPage.ROOT },
+                        onSelected = { settingsPage = PlayerSettingsPage.ROOT },
+                    )
+
+                    PlayerSettingsPage.DOWNLOAD -> DownloadQualitySheetContent(
+                        video = currentItem,
+                        bundle = host.bundle,
+                        onDismiss = { showPlayerSettingsSheet = false },
+                        onBack = { settingsPage = PlayerSettingsPage.ROOT },
+                    )
+
+                    PlayerSettingsPage.SLEEP_TIMER -> SleepTimerSheetPageContent(
+                        host = host,
+                        onBack = { settingsPage = PlayerSettingsPage.ROOT },
+                        onSelected = { settingsPage = PlayerSettingsPage.ROOT },
+                    )
+
+                    PlayerSettingsPage.QUEUE -> QueueSheetPageContent(
+                        host = host,
+                        onBack = { settingsPage = PlayerSettingsPage.ROOT },
+                        onPlaySelected = {
+                            settingsPage = PlayerSettingsPage.ROOT
                             showPlayerSettingsSheet = false
-                            showDownloadSheet = true
                         },
                     )
                 }
-                PlayerSettingsRow(
-                    icon = VisionIcons.History,
-                    label = "Sleep timer",
-                    value = if (host.sleepTimerRemainingSec == 0) "Off" else host.sleepTimerLabel,
-                    accentValue = host.sleepTimerRemainingSec != 0,
-                    onClick = {
-                        showPlayerSettingsSheet = false
-                        showSleepTimerSheet = true
-                    },
-                )
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 6.dp, vertical = 4.dp)
-                        .height(0.5.dp)
-                        .background(palette.borderSubtle),
-                )
-
-                // Group 2: Clean On/Off toggles (no heavy highlight slabs!)
-                PlayerSettingsToggleRow(
-                    icon = VisionIcons.Palette,
-                    label = "Ambient mode",
-                    checked = appSettings.ambientMode,
-                    onToggle = { AppSettingsStore.update { it.copy(ambientMode = !it.ambientMode) } },
-                )
-                PlayerSettingsToggleRow(
-                    icon = VisionIcons.Feed,
-                    label = "SponsorBlock",
-                    checked = appSettings.sponsorBlockEnabled,
-                    onToggle = { AppSettingsStore.update { it.copy(sponsorBlockEnabled = !it.sponsorBlockEnabled) } },
-                )
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 6.dp, vertical = 4.dp)
-                        .height(0.5.dp)
-                        .background(palette.borderSubtle),
-                )
-
-                // Group 3: Navigation
-                if (host.chapters.isNotEmpty()) {
-                    PlayerSettingsRow(
-                        icon = VisionIcons.Chapters,
-                        label = "Chapters",
-                        value = "${host.chapters.size}",
-                        onClick = {
-                            showPlayerSettingsSheet = false
-                            showChaptersSheet = true
-                        },
-                    )
-                }
-                PlayerSettingsRow(
-                    icon = VisionIcons.Playlist,
-                    label = "Up Next queue",
-                    value = "${host.queue.size}",
-                    onClick = {
-                        showPlayerSettingsSheet = false
-                        showQueueSheet = true
-                    },
-                )
-                Spacer(Modifier.height(2.dp))
             }
         }
     }
@@ -2224,61 +2477,19 @@ fun PlayerScreen(
     }
 
     if (showSleepTimerSheet) {
-        val timerOptions = listOf(
-            0 to "Off",
-            10 to "10 minutes",
-            15 to "15 minutes",
-            30 to "30 minutes",
-            45 to "45 minutes",
-            60 to "60 minutes",
-            -1 to "End of video",
-        )
         NuvioFloatingBottomSheet(
             onDismissRequest = { showSleepTimerSheet = false },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 8.dp, bottom = 14.dp),
-            ) {
-                Text(
-                    text = "Sleep timer",
-                    style = MaterialTheme.typography.titleLarge,
-                    color = palette.textPrimary,
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
-                )
-                timerOptions.forEach { (mins, label) ->
-                    val isSelected = when (mins) {
-                        0 -> host.sleepTimerRemainingSec == 0
-                        -1 -> host.sleepTimerRemainingSec == -1
-                        else -> host.sleepTimerRemainingSec > 0 &&
-                            ((host.sleepTimerRemainingSec + 59) / 60) == mins
-                    }
-                    NuvioSheetActionRow(
-                        title = label,
-                        selected = isSelected,
-                        onClick = {
-                            host.setSleepTimerMinutes(mins)
-                            showSleepTimerSheet = false
-                        },
-                        trailingContent = if (isSelected) {
-                            {
-                                Icon(
-                                    imageVector = VisionIcons.Check,
-                                    contentDescription = null,
-                                    tint = palette.accent,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
-                        } else null,
-                    )
-                }
-            }
+            SleepTimerSheetPageContent(
+                host = host,
+                onBack = null,
+                onSelected = { showSleepTimerSheet = false },
+            )
         }
     }
 
-    if (showCommentsSheet) {
+    if (showCommentsSheet && isLandscape) {
         CommentsBottomSheet(
             videoId = currentItem.id,
             onDismiss = { showCommentsSheet = false },
@@ -2292,45 +2503,16 @@ fun PlayerScreen(
     }
 
     if (showQualitySheet) {
-        val qualities = host.bundle?.qualities.orEmpty()
         NuvioFloatingBottomSheet(
             onDismissRequest = { showQualitySheet = false },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         ) {
-            Column(modifier = Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 14.dp)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
-                ) {
-                    Icon(VisionIcons.Quality, null, tint = palette.accent, modifier = Modifier.size(20.dp))
-                    Text("Video Quality", style = MaterialTheme.typography.titleLarge, color = palette.textPrimary)
-                }
-                if (qualities.isEmpty()) {
-                    Text(
-                        text = if (host.bundle?.isLive == true) "Adaptive HLS (Live)" else "No selectable qualities",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = palette.textMuted,
-                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
-                    )
-                } else {
-                    qualities.forEach { opt ->
-                        val active = host.selectedQuality?.label == opt.label
-                        val label = if (opt.codecHint.isNotBlank()) "${opt.label} · ${opt.codecHint.uppercase()}" else opt.label
-                        NuvioSheetActionRow(
-                            title = label,
-                            selected = active,
-                            onClick = {
-                                if (!active) host.playOption(opt, exoPlayer.currentPosition)
-                                showQualitySheet = false
-                            },
-                            trailingContent = if (active) {
-                                { Icon(VisionIcons.Check, null, tint = palette.accent, modifier = Modifier.size(20.dp)) }
-                            } else null,
-                        )
-                    }
-                }
-            }
+            QualitySheetPageContent(
+                host = host,
+                currentPositionMs = { exoPlayer.currentPosition },
+                onBack = null,
+                onSelected = { showQualitySheet = false },
+            )
         }
     }
 
@@ -2339,153 +2521,303 @@ fun PlayerScreen(
             onDismissRequest = { showSpeedSheet = false },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         ) {
-            Column(modifier = Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 14.dp)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
-                ) {
-                    Icon(VisionIcons.Speed, null, tint = palette.accent, modifier = Modifier.size(20.dp))
-                    Text("Playback Speed", style = MaterialTheme.typography.titleLarge, color = palette.textPrimary)
-                }
-                SpeedOptions.forEach { spd ->
-                    val active = abs(host.playbackSpeed - spd) < 0.01f
-                    NuvioSheetActionRow(
-                        title = if (spd == 1.0f) "Normal (1x)" else formatSpeedLabel(spd),
-                        selected = active,
-                        onClick = {
-                            host.setSpeed(spd)
-                            showSpeedSheet = false
-                        },
-                        trailingContent = if (active) {
-                            { Icon(VisionIcons.Check, null, tint = palette.accent, modifier = Modifier.size(20.dp)) }
-                        } else null,
-                    )
-                }
-            }
+            SpeedSheetPageContent(
+                host = host,
+                onBack = null,
+                onSelected = { showSpeedSheet = false },
+            )
         }
     }
 
-    if (showQueueSheet) {
+    if (showQueueSheet && !isLandscape) {
         NuvioFloatingBottomSheet(
             onDismissRequest = { showQueueSheet = false },
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         ) {
-            Column(modifier = Modifier.fillMaxWidth().heightIn(max = 460.dp).padding(top = 6.dp, bottom = 12.dp)) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(
-                        text = "Up Next (${host.queue.size})",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = palette.textPrimary,
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier
-                                .size(34.dp)
-                                .clip(CircleShape)
-                                .background(palette.surface)
-                                .clickable { host.shuffleUpcomingQueue() },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                imageVector = VisionIcons.Shuffle,
-                                contentDescription = "Shuffle upcoming",
-                                tint = palette.textPrimary,
-                                modifier = Modifier.size(17.dp),
+            QueueSheetPageContent(
+                host = host,
+                onBack = null,
+                onPlaySelected = { showQueueSheet = false },
+            )
+        }
+    }
+}
+
+@Composable
+private fun SleepTimerSheetPageContent(
+    host: PlayerHost,
+    onBack: (() -> Unit)?,
+    onSelected: () -> Unit,
+) {
+    val palette = MaterialTheme.nuvioPalette
+    val timerOptions = listOf(
+        0 to "Off",
+        10 to "10 minutes",
+        15 to "15 minutes",
+        30 to "30 minutes",
+        45 to "45 minutes",
+        60 to "60 minutes",
+        -1 to "End of video",
+    )
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 6.dp, bottom = 14.dp),
+    ) {
+        NuvioSheetPageHeader(
+            title = "Sleep timer",
+            onBack = onBack,
+        )
+        timerOptions.forEach { (mins, label) ->
+            val isSelected = when (mins) {
+                0 -> host.sleepTimerRemainingSec == 0
+                -1 -> host.sleepTimerRemainingSec == -1
+                else -> host.sleepTimerRemainingSec > 0 &&
+                    ((host.sleepTimerRemainingSec + 59) / 60) == mins
+            }
+            NuvioSheetActionRow(
+                title = label,
+                selected = isSelected,
+                onClick = {
+                    host.setSleepTimerMinutes(mins)
+                    onSelected()
+                },
+                trailingContent = if (isSelected) {
+                    {
+                        Icon(
+                            imageVector = VisionIcons.Check,
+                            contentDescription = null,
+                            tint = palette.accent,
+                            modifier = Modifier.size(18.dp),
+                        )
+                    }
+                } else null,
+            )
+        }
+    }
+}
+
+@Composable
+private fun QualitySheetPageContent(
+    host: PlayerHost,
+    currentPositionMs: () -> Long,
+    onBack: (() -> Unit)?,
+    onSelected: () -> Unit,
+) {
+    val palette = MaterialTheme.nuvioPalette
+    val qualities = host.bundle?.qualities.orEmpty()
+    Column(modifier = Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 14.dp)) {
+        NuvioSheetPageHeader(
+            title = "Video Quality",
+            onBack = onBack,
+            icon = if (onBack == null) VisionIcons.Quality else null,
+        )
+        if (qualities.isEmpty()) {
+            Text(
+                text = if (host.bundle?.isLive == true) "Adaptive HLS (Live)" else "No selectable qualities",
+                style = MaterialTheme.typography.bodyMedium,
+                color = palette.textMuted,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
+            )
+        } else {
+            val autoActive = host.isAutoQuality
+            NuvioSheetActionRow(
+                title = if (autoActive && host.activeAutoHeight > 0) "Auto (${host.activeAutoHeight}p)" else "Auto",
+                subtitle = "Adapts to your network speed",
+                selected = autoActive,
+                onClick = {
+                    if (!autoActive) host.playAutoQuality(currentPositionMs())
+                    onSelected()
+                },
+                trailingContent = if (autoActive) {
+                    { Icon(VisionIcons.Check, null, tint = palette.accent, modifier = Modifier.size(20.dp)) }
+                } else null,
+            )
+            qualities.forEach { opt ->
+                val active = !host.isAutoQuality && host.selectedQuality?.label == opt.label
+                val label = if (opt.codecHint.isNotBlank()) "${opt.label} · ${opt.codecHint.uppercase()}" else opt.label
+                NuvioSheetActionRow(
+                    title = label,
+                    selected = active,
+                    onClick = {
+                        if (!active) host.playOption(opt, currentPositionMs(), useAbrAuto = false)
+                        onSelected()
+                    },
+                    trailingContent = if (active) {
+                        { Icon(VisionIcons.Check, null, tint = palette.accent, modifier = Modifier.size(20.dp)) }
+                    } else null,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SpeedSheetPageContent(
+    host: PlayerHost,
+    onBack: (() -> Unit)?,
+    onSelected: () -> Unit,
+) {
+    val palette = MaterialTheme.nuvioPalette
+    Column(modifier = Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 14.dp)) {
+        NuvioSheetPageHeader(
+            title = "Playback Speed",
+            onBack = onBack,
+            icon = if (onBack == null) VisionIcons.Speed else null,
+        )
+        SpeedOptions.forEach { spd ->
+            val active = abs(host.playbackSpeed - spd) < 0.01f
+            NuvioSheetActionRow(
+                title = if (spd == 1.0f) "Normal (1x)" else formatSpeedLabel(spd),
+                selected = active,
+                onClick = {
+                    host.setSpeed(spd)
+                    onSelected()
+                },
+                trailingContent = if (active) {
+                    { Icon(VisionIcons.Check, null, tint = palette.accent, modifier = Modifier.size(20.dp)) }
+                } else null,
+            )
+        }
+    }
+}
+
+@Composable
+private fun QueueSheetPageContent(
+    host: PlayerHost,
+    onBack: (() -> Unit)?,
+    onPlaySelected: () -> Unit,
+    onClose: (() -> Unit)? = null,
+    fillHeight: Boolean = false,
+) {
+    val palette = MaterialTheme.nuvioPalette
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(if (fillHeight) Modifier.fillMaxHeight() else Modifier.heightIn(max = 460.dp))
+            .padding(top = 6.dp, bottom = 12.dp),
+    ) {
+        NuvioSheetPageHeader(
+            title = "Up Next (${host.queue.size})",
+            onBack = onBack,
+            trailing = {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(palette.surface)
+                            .clickable { host.shuffleUpcomingQueue() },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = VisionIcons.Shuffle,
+                            contentDescription = "Shuffle upcoming",
+                            tint = palette.textPrimary,
+                            modifier = Modifier.size(17.dp),
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (host.repeatMode != VisionRepeatMode.OFF) palette.accent.copy(alpha = 0.2f)
+                                else palette.surface,
                             )
-                        }
+                            .clickable { host.cycleRepeatMode() },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            imageVector = if (host.repeatMode == VisionRepeatMode.ONE) VisionIcons.RepeatOne else VisionIcons.Repeat,
+                            contentDescription = host.repeatMode.label,
+                            tint = if (host.repeatMode != VisionRepeatMode.OFF) palette.accent else palette.textPrimary,
+                            modifier = Modifier.size(17.dp),
+                        )
+                    }
+                    if (onClose != null) {
                         Box(
                             modifier = Modifier
                                 .size(34.dp)
                                 .clip(CircleShape)
-                                .background(
-                                    if (host.repeatMode != VisionRepeatMode.OFF) palette.accent.copy(alpha = 0.2f)
-                                    else palette.surface,
-                                )
-                                .clickable { host.cycleRepeatMode() },
+                                .clickable(onClick = onClose),
                             contentAlignment = Alignment.Center,
                         ) {
                             Icon(
-                                imageVector = if (host.repeatMode == VisionRepeatMode.ONE) VisionIcons.RepeatOne else VisionIcons.Repeat,
-                                contentDescription = host.repeatMode.label,
-                                tint = if (host.repeatMode != VisionRepeatMode.OFF) palette.accent else palette.textPrimary,
-                                modifier = Modifier.size(17.dp),
+                                imageVector = VisionIcons.Close,
+                                contentDescription = "Close queue",
+                                tint = palette.textPrimary,
+                                modifier = Modifier.size(18.dp),
                             )
                         }
                     }
                 }
-                LazyColumn {
-                    itemsIndexed(host.queue, key = { idx, item -> "sheet_${idx}_${item.id}" }) { idx, item ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(end = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Box(modifier = Modifier.weight(1f)) {
-                                QueueTrackRow(
-                                    item = item,
-                                    isPlaying = idx == host.currentIndex,
-                                    onClick = {
-                                        host.playAt(idx)
-                                        showQueueSheet = false
-                                    },
-                                )
-                            }
-                            if (host.queue.size > 1) {
-                                Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
-                                    if (idx > 0) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(24.dp)
-                                                .clip(CircleShape)
-                                                .clickable { host.moveQueueItem(idx, idx - 1) },
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            Icon(
-                                                imageVector = VisionIcons.ArrowUp,
-                                                contentDescription = "Move up",
-                                                tint = palette.textMuted,
-                                                modifier = Modifier.size(14.dp),
-                                            )
-                                        }
-                                    }
-                                    if (idx < host.queue.lastIndex) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(24.dp)
-                                                .clip(CircleShape)
-                                                .clickable { host.moveQueueItem(idx, idx + 1) },
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            Icon(
-                                                imageVector = VisionIcons.ChevronDown,
-                                                contentDescription = "Move down",
-                                                tint = palette.textMuted,
-                                                modifier = Modifier.size(14.dp),
-                                            )
-                                        }
-                                    }
-                                }
+            },
+        )
+        LazyColumn {
+            itemsIndexed(host.queue, key = { idx, item -> "sheet_${idx}_${item.id}" }) { idx, item ->
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(end = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(modifier = Modifier.weight(1f)) {
+                        QueueTrackRow(
+                            item = item,
+                            isPlaying = idx == host.currentIndex,
+                            onClick = {
+                                host.playAt(idx)
+                                onPlaySelected()
+                            },
+                        )
+                    }
+                    if (host.queue.size > 1) {
+                        Column(verticalArrangement = Arrangement.spacedBy(0.dp)) {
+                            if (idx > 0) {
                                 Box(
                                     modifier = Modifier
-                                        .size(28.dp)
+                                        .size(24.dp)
                                         .clip(CircleShape)
-                                        .clickable { host.removeFromQueue(idx) },
+                                        .clickable { host.moveQueueItem(idx, idx - 1) },
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Icon(
-                                        imageVector = VisionIcons.Close,
-                                        contentDescription = "Remove from queue",
+                                        imageVector = VisionIcons.ArrowUp,
+                                        contentDescription = "Move up",
                                         tint = palette.textMuted,
-                                        modifier = Modifier.size(15.dp),
+                                        modifier = Modifier.size(14.dp),
                                     )
                                 }
                             }
+                            if (idx < host.queue.lastIndex) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(24.dp)
+                                        .clip(CircleShape)
+                                        .clickable { host.moveQueueItem(idx, idx + 1) },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Icon(
+                                        imageVector = VisionIcons.ChevronDown,
+                                        contentDescription = "Move down",
+                                        tint = palette.textMuted,
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                }
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(CircleShape)
+                                .clickable { host.removeFromQueue(idx) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = VisionIcons.Close,
+                                contentDescription = "Remove from queue",
+                                tint = palette.textMuted,
+                                modifier = Modifier.size(15.dp),
+                            )
                         }
                     }
                 }
@@ -2507,8 +2839,6 @@ private fun VideoDescriptionSheet(
     onDismiss: () -> Unit,
     onSeek: (Long) -> Unit,
 ) {
-    val palette = MaterialTheme.nuvioPalette
-    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
@@ -2519,6 +2849,43 @@ private fun VideoDescriptionSheet(
             after?.invoke()
         }
     }
+
+    NuvioFloatingBottomSheet(
+        onDismissRequest = { onDismiss() },
+        sheetState = sheetState,
+    ) {
+        VideoDescriptionPanelContent(
+            title = title,
+            author = author,
+            views = views,
+            durationSec = durationSec,
+            qualityLabel = qualityLabel,
+            rawDescription = rawDescription,
+            isLoading = isLoading,
+            bottomPadding = 12.dp,
+            onClose = { dismissSmoothly() },
+            onSeek = { ms -> dismissSmoothly { onSeek(ms) } },
+            modifier = Modifier.fillMaxWidth().height(460.dp),
+        )
+    }
+}
+
+@Composable
+private fun VideoDescriptionPanelContent(
+    title: String,
+    author: String,
+    views: Long,
+    durationSec: Long,
+    qualityLabel: String,
+    rawDescription: String,
+    isLoading: Boolean,
+    bottomPadding: Dp,
+    onClose: () -> Unit,
+    onSeek: (Long) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val palette = MaterialTheme.nuvioPalette
+    val context = LocalContext.current
 
     val plainDescription = remember(rawDescription) {
         if (rawDescription.isBlank()) ""
@@ -2560,16 +2927,11 @@ private fun VideoDescriptionSheet(
         }
     }
 
-    NuvioFloatingBottomSheet(
-        onDismissRequest = { onDismiss() },
-        sheetState = sheetState,
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(start = 18.dp, end = 18.dp, top = 8.dp, bottom = bottomPadding),
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(460.dp)
-                .padding(horizontal = 18.dp, vertical = 6.dp),
-        ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -2585,7 +2947,7 @@ private fun VideoDescriptionSheet(
                         .size(32.dp)
                         .clip(CircleShape)
                         .background(palette.surfaceCard)
-                        .clickable { dismissSmoothly() },
+                        .clickable { onClose() },
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(VisionIcons.Close, "Close description", tint = palette.textPrimary, modifier = Modifier.size(16.dp))
@@ -2594,7 +2956,12 @@ private fun VideoDescriptionSheet(
             Spacer(Modifier.height(10.dp))
             Text(
                 text = title,
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontFamily = RobotoCondensed,
+                    fontSize = 19.sp,
+                    lineHeight = 23.sp,
+                    fontWeight = FontWeight.Bold,
+                ),
                 color = palette.textPrimary,
             )
             Spacer(Modifier.height(10.dp))
@@ -2636,11 +3003,7 @@ private fun VideoDescriptionSheet(
             ) {
                 when {
                     isLoading -> {
-                        CircularProgressIndicator(
-                            color = palette.accent,
-                            strokeWidth = 2.dp,
-                            modifier = Modifier.align(Alignment.Center).size(24.dp),
-                        )
+                        SkeletonDescriptionBlock()
                     }
                     plainDescription.isBlank() -> {
                         Text(
@@ -2662,7 +3025,7 @@ private fun VideoDescriptionSheet(
                                 onClick = { offset ->
                                     annotated.getStringAnnotations("TS", offset, offset).firstOrNull()?.let { ann ->
                                         val ms = ann.item.toLongOrNull() ?: return@let
-                                        dismissSmoothly { onSeek(ms) }
+                                        onSeek(ms)
                                         return@ClickableText
                                     }
                                     annotated.getStringAnnotations("URL", offset, offset).firstOrNull()?.let { ann ->
@@ -2677,8 +3040,6 @@ private fun VideoDescriptionSheet(
                     }
                 }
             }
-            Spacer(Modifier.height(10.dp))
-        }
     }
 }
 
@@ -3113,64 +3474,16 @@ private fun SyncedLyricsPanel(
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        // Header row with title, LRCLIB credit, and circular Close button
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-                Text(
-                    text = if (lyrics?.isSynced == true) "Synced lyrics" else "Lyrics",
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = palette.textPrimary,
-                )
-                val credit = when {
-                    lyrics != null && lyrics.trackName.isNotBlank() ->
-                        listOf(lyrics.trackName, lyrics.artistName).filter { it.isNotBlank() }.joinToString(" · ") + " · LRCLIB"
-                    else -> "Powered by LRCLIB"
-                }
-                Text(
-                    text = credit,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = palette.textMuted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Box(
-                modifier = Modifier
-                    .size(34.dp)
-                    .clip(CircleShape)
-                    .background(palette.surfaceCard)
-                    .border(0.5.dp, palette.borderStrong, CircleShape)
-                    .clickable(onClick = onClose),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = VisionIcons.Close,
-                    contentDescription = "Close lyrics",
-                    tint = palette.textPrimary,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
-        }
-
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f),
-        ) {
-            when {
+    val panelShape = remember { RoundedCornerShape(topStart = 15.dp, topEnd = 15.dp) }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .clip(panelShape)
+            .background(palette.surfaceSheet),
+    ) {
+        when {
                 isLoading -> {
-                    CircularProgressIndicator(
-                        color = palette.accent,
-                        strokeWidth = 2.5.dp,
-                        modifier = Modifier.align(Alignment.Center).size(28.dp),
-                    )
+                    SkeletonLyricsBlock()
                 }
 
                 lyrics == null || lyrics.isEmpty -> {
@@ -3258,7 +3571,7 @@ private fun SyncedLyricsPanel(
                             }
                         }
 
-                        // Soft top & bottom gradient edge fades so lyrics melt in/out smoothly
+                        // Soft top & bottom gradient edge fades matching the unified sheet surface
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -3266,7 +3579,7 @@ private fun SyncedLyricsPanel(
                                 .align(Alignment.TopCenter)
                                 .background(
                                     Brush.verticalGradient(
-                                        colors = listOf(palette.background, Color.Transparent),
+                                        colors = listOf(palette.surfaceSheet, Color.Transparent),
                                     ),
                                 ),
                         )
@@ -3277,7 +3590,7 @@ private fun SyncedLyricsPanel(
                                 .align(Alignment.BottomCenter)
                                 .background(
                                     Brush.verticalGradient(
-                                        colors = listOf(Color.Transparent, palette.background),
+                                        colors = listOf(Color.Transparent, palette.surfaceSheet),
                                     ),
                                 ),
                         )
@@ -3286,9 +3599,14 @@ private fun SyncedLyricsPanel(
 
                 else -> {
                     LazyColumn(
-                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+                        contentPadding = PaddingValues(
+                            start = 20.dp,
+                            end = 56.dp,
+                            top = 20.dp,
+                            bottom = bottomPadding + 20.dp,
+                        ),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.fillMaxSize().padding(bottom = bottomPadding),
+                        modifier = Modifier.fillMaxSize(),
                     ) {
                         itemsIndexed(lyrics.plain, key = { idx, _ -> "plain_$idx" }) { _, line ->
                             Text(
@@ -3303,6 +3621,25 @@ private fun SyncedLyricsPanel(
                     }
                 }
             }
+
+        // Minimal floating close button blended into the same surface (no divided header bar)
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(top = 12.dp, end = 12.dp)
+                .size(32.dp)
+                .clip(CircleShape)
+                .background(palette.surfaceSheet.copy(alpha = 0.85f))
+                .border(0.5.dp, palette.borderDefault, CircleShape)
+                .clickable(onClick = onClose),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = VisionIcons.Close,
+                contentDescription = "Close lyrics",
+                tint = palette.textPrimary,
+                modifier = Modifier.size(16.dp),
+            )
         }
     }
 }

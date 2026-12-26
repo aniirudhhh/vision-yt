@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -23,11 +24,17 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 
+@Serializable
 data class HomeChip(
     val id: String,
     val label: String,
     val continuationToken: String? = null,
     val isAll: Boolean = false,
+)
+
+data class HomeFeedResult(
+    val videos: List<VideoItem>,
+    val chips: List<HomeChip>,
 )
 
 /**
@@ -77,6 +84,13 @@ object InnerTubeFeedClient {
         _homeChips.value = emptyList()
         homeChipCache.clear()
         chipContinuationTokens.clear()
+    }
+
+    fun restoreHomeChips(chips: List<HomeChip>) {
+        if (_homeChips.value != chips) {
+            _homeChips.value = chips
+            homeChipCache.clear()
+        }
     }
 
     private fun executeContinuationBrowse(
@@ -328,23 +342,40 @@ object InnerTubeFeedClient {
     }
 
     suspend fun fetchHomeFeed(isRefresh: Boolean = false): List<VideoItem> =
-        fetchBrowseFeed(browseId = "FEwhat_to_watch", label = "Home", isRefresh = isRefresh)
+        fetchHomeFeedWithChips(isRefresh = isRefresh, emitChips = true).videos
+
+    suspend fun fetchHomeFeedWithChips(
+        isRefresh: Boolean = false,
+        emitChips: Boolean = true,
+    ): HomeFeedResult =
+        fetchBrowseFeed(
+            browseId = "FEwhat_to_watch",
+            label = "Home",
+            isRefresh = isRefresh,
+            emitChips = emitChips,
+        )
 
     suspend fun fetchSubscriptionsFeed(): List<VideoItem> =
-        fetchBrowseFeed(browseId = "FEsubscriptions", label = "Subscriptions", isRefresh = false)
+        fetchBrowseFeed(
+            browseId = "FEsubscriptions",
+            label = "Subscriptions",
+            isRefresh = false,
+            emitChips = false,
+        ).videos
 
     private suspend fun fetchBrowseFeed(
         browseId: String,
         label: String,
         isRefresh: Boolean,
-    ): List<VideoItem> =
+        emitChips: Boolean = true,
+    ): HomeFeedResult =
         withContext(Dispatchers.IO) {
-            if (!YouTubeCookieStore.isConnected.value) return@withContext emptyList()
+            if (!YouTubeCookieStore.isConnected.value) return@withContext HomeFeedResult(emptyList(), emptyList())
             val cookies = YouTubeCookieStore.cookieHeader()
             val authHeader = YouTubeCookieStore.buildSapisidAuthHeader(ORIGIN)
             if (cookies.isBlank() || authHeader == null) {
                 YouTubeCookieStore.setStatus("Session missing — please sign in again")
-                return@withContext emptyList()
+                return@withContext HomeFeedResult(emptyList(), emptyList())
             }
 
             val cfg = fetchWebClientConfig(cookies)
@@ -416,14 +447,18 @@ object InnerTubeFeedClient {
                     lastContinuationToken = null
                     root = executeBrowse(null)
                 }
-                if (root == null) return@withContext emptyList()
+                if (root == null) return@withContext HomeFeedResult(emptyList(), emptyList())
 
+                var resolvedChips = _homeChips.value
                 collectVideos(root, collected)
-                if (browseId == "FEwhat_to_watch" && (startContinuation == null || _homeChips.value.isEmpty())) {
+                if (browseId == "FEwhat_to_watch" && (startContinuation == null || resolvedChips.isEmpty())) {
                     val extractedChips = extractHomeChips(root)
                     if (extractedChips.size >= 2) {
-                        _homeChips.value = extractedChips
-                        homeChipCache.clear()
+                        resolvedChips = extractedChips
+                        if (emitChips) {
+                            _homeChips.value = extractedChips
+                            homeChipCache.clear()
+                        }
                         Log.d(TAG, "Extracted ${extractedChips.size} real YouTube Home chips: ${extractedChips.joinToString { it.label }}")
                     }
                 }
@@ -465,11 +500,14 @@ object InnerTubeFeedClient {
                 if (items.isNotEmpty()) {
                     YouTubeCookieStore.setStatus("Synced · ${items.size} videos")
                 }
-                items
+                HomeFeedResult(
+                    videos = items,
+                    chips = if (browseId == "FEwhat_to_watch") resolvedChips else emptyList(),
+                )
             }.getOrElse { err ->
                 Log.w(TAG, "Failed to fetch $label feed: ${err.message}")
                 YouTubeCookieStore.setStatus("Could not reach YouTube")
-                emptyList()
+                HomeFeedResult(emptyList(), emptyList())
             }
         }
 

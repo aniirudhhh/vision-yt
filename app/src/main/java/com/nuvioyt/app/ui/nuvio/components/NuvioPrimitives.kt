@@ -2,15 +2,21 @@ package com.nuvioyt.app.ui.nuvio.components
 
 import android.content.res.Configuration
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -82,6 +88,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
+import com.nuvioyt.app.ui.components.VisionIcons
 import com.nuvioyt.app.ui.nuvio.theme.NuvioRadius
 import com.nuvioyt.app.ui.nuvio.theme.NuvioSurfaceEdge
 import com.nuvioyt.app.ui.nuvio.theme.nuvioPalette
@@ -93,6 +100,7 @@ import kotlin.math.roundToInt
 
 private val FloatingSheetShape = RoundedCornerShape(NuvioRadius.sheet)
 internal val NavbarGlassBase = Color(0xFF1C1C1E)
+internal val NavbarGlassDivider = Color.White.copy(alpha = 0.16f)
 internal val NavbarGlassEdge = Brush.verticalGradient(
     listOf(Color.White.copy(alpha = 0.27f), Color.White.copy(alpha = 0.04f)),
 )
@@ -103,6 +111,7 @@ val LocalSheetOverlayHost = compositionLocalOf<NuvioSheetOverlayHost?> { null }
 internal class SheetOverlayEntry(
     val id: Any,
     val showDragHandle: Boolean,
+    val useTranslucentGlass: Boolean,
     val modifier: Modifier,
     val onDismiss: State<() -> Unit>,
     val content: State<@Composable ColumnScope.() -> Unit>,
@@ -217,7 +226,11 @@ fun NuvioSheetOverlayLayer(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.34f))
+                .background(
+                    Color.Black.copy(
+                        alpha = if (lastEntry?.useTranslucentGlass == false) 0.50f else 0.34f,
+                    ),
+                )
                 .clickable(
                     interactionSource = scrimInteraction,
                     indication = null,
@@ -250,18 +263,27 @@ fun NuvioSheetOverlayLayer(
                         .nestedScroll(sheetNestedScroll)
                         .clip(FloatingSheetShape)
                         .then(
-                            if (hazeState != null) {
-                                Modifier.hazeEffect(state = hazeState) {
-                                    blurRadius = 26.dp
-                                    backgroundColor = NavbarGlassBase
-                                    tints = listOf(HazeTint(NavbarGlassBase.copy(alpha = 0.58f)))
-                                    noiseFactor = 0f
-                                }
-                            } else {
-                                Modifier.background(NavbarGlassBase.copy(alpha = 0.85f))
+                            when {
+                                !current.useTranslucentGlass ->
+                                    Modifier.background(palette.surfaceSheet)
+                                hazeState != null ->
+                                    Modifier.hazeEffect(state = hazeState) {
+                                        blurRadius = 26.dp
+                                        backgroundColor = NavbarGlassBase
+                                        tints = listOf(HazeTint(NavbarGlassBase.copy(alpha = 0.58f)))
+                                        noiseFactor = 0f
+                                    }
+                                else ->
+                                    Modifier.background(NavbarGlassBase.copy(alpha = 0.85f))
                             },
                         )
-                        .border(0.75.dp, NavbarGlassEdge, FloatingSheetShape)
+                        .then(
+                            if (current.useTranslucentGlass) {
+                                Modifier.border(0.75.dp, NavbarGlassEdge, FloatingSheetShape)
+                            } else {
+                                Modifier.border(0.75.dp, palette.borderDefault, FloatingSheetShape)
+                            },
+                        )
                         .draggable(
                             orientation = Orientation.Vertical,
                             state = rememberDraggableState { delta ->
@@ -306,6 +328,7 @@ fun NuvioFloatingBottomSheet(
     sheetState: SheetState,
     modifier: Modifier = Modifier,
     showDragHandle: Boolean = true,
+    useTranslucentGlass: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val host = LocalSheetOverlayHost.current
@@ -313,10 +336,11 @@ fun NuvioFloatingBottomSheet(
         val id = remember { Any() }
         val currentOnDismiss = rememberUpdatedState(onDismissRequest)
         val currentContent = rememberUpdatedState(content)
-        val entry = remember(id, showDragHandle, modifier) {
+        val entry = remember(id, showDragHandle, useTranslucentGlass, modifier) {
             SheetOverlayEntry(
                 id = id,
                 showDragHandle = showDragHandle,
+                useTranslucentGlass = useTranslucentGlass,
                 modifier = modifier,
                 onDismiss = currentOnDismiss,
                 content = currentContent,
@@ -346,8 +370,17 @@ fun NuvioFloatingBottomSheet(
                     .then(if (isLandscape) Modifier.widthIn(max = 390.dp) else Modifier.fillMaxWidth())
                     .padding(horizontal = if (isLandscape) 12.dp else 10.dp, vertical = if (isLandscape) 6.dp else 10.dp)
                     .clip(FloatingSheetShape)
-                    .background(NavbarGlassBase.copy(alpha = 0.85f))
-                    .border(0.75.dp, NavbarGlassEdge, FloatingSheetShape),
+                    .background(
+                        if (useTranslucentGlass) NavbarGlassBase.copy(alpha = 0.85f)
+                        else palette.surfaceSheet,
+                    )
+                    .then(
+                        if (useTranslucentGlass) {
+                            Modifier.border(0.75.dp, NavbarGlassEdge, FloatingSheetShape)
+                        } else {
+                            Modifier.border(0.75.dp, palette.borderDefault, FloatingSheetShape)
+                        },
+                    ),
             ) {
                 if (showDragHandle) {
                     Box(
@@ -362,6 +395,98 @@ fun NuvioFloatingBottomSheet(
                 content()
             }
         }
+    }
+}
+
+/**
+ * Horizontal page push/pop transition inside a single popup sheet card (iOS / Linear feel).
+ * Forward (`depth` increases): incoming page slides in from right, outgoing slides left with parallax + fade.
+ * Backward (`depth` decreases): previous page slides in from left, outgoing slides out right.
+ * Card height smoothly resizes in sync via `SizeTransform`.
+ */
+@Composable
+fun <T> NuvioSheetPageTransition(
+    targetState: T,
+    depthOf: (T) -> Int,
+    modifier: Modifier = Modifier,
+    content: @Composable (T) -> Unit,
+) {
+    val easeOut = remember { CubicBezierEasing(0.22f, 1f, 0.36f, 1f) }
+    AnimatedContent(
+        targetState = targetState,
+        modifier = modifier.fillMaxWidth(),
+        transitionSpec = {
+            val forward = depthOf(targetState) >= depthOf(initialState)
+            val enter = slideInHorizontally(
+                animationSpec = tween(durationMillis = 240, easing = easeOut),
+            ) { width -> if (forward) width else -width / 3 } +
+                fadeIn(tween(durationMillis = 200))
+            val exit = slideOutHorizontally(
+                animationSpec = tween(durationMillis = 240, easing = easeOut),
+            ) { width -> if (forward) -width / 3 else width } +
+                fadeOut(tween(durationMillis = 160))
+            (enter togetherWith exit).using(
+                SizeTransform(clip = true) { _, _ ->
+                    tween(durationMillis = 240, easing = easeOut)
+                },
+            )
+        },
+        label = "nuvio_sheet_page",
+    ) { page ->
+        content(page)
+    }
+}
+
+/** Compact sub-page header with back arrow button inside a multi-step popup sheet. */
+@Composable
+fun NuvioSheetPageHeader(
+    title: String,
+    onBack: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
+    trailing: @Composable RowScope.() -> Unit = {},
+) {
+    val palette = MaterialTheme.nuvioPalette
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = if (onBack != null) 10.dp else 18.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (onBack != null) {
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .clickable(onClick = onBack),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = VisionIcons.ArrowBack,
+                    contentDescription = "Back",
+                    tint = palette.textPrimary,
+                    modifier = Modifier.size(19.dp),
+                )
+            }
+        }
+        if (icon != null) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = palette.accent,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+            color = palette.textPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        trailing()
     }
 }
 
@@ -441,11 +566,10 @@ fun NuvioSheetActionRow(
 
 @Composable
 fun NuvioSheetDivider(modifier: Modifier = Modifier) {
-    val palette = MaterialTheme.nuvioPalette
     HorizontalDivider(
         modifier = modifier.padding(horizontal = 16.dp),
         thickness = 0.5.dp,
-        color = palette.borderDefault,
+        color = NavbarGlassDivider,
     )
 }
 

@@ -27,6 +27,13 @@ val JetBrainsSans = FontFamily(
     Font(R.font.jetbrains_sans_bold, FontWeight.Bold, FontStyle.Normal),
 )
 
+/** Condensed display font family for player video titles (Google Fonts, SIL OFL 1.1). */
+val RobotoCondensed = FontFamily(
+    Font(R.font.roboto_condensed_regular, FontWeight.Normal, FontStyle.Normal),
+    Font(R.font.roboto_condensed_semibold, FontWeight.SemiBold, FontStyle.Normal),
+    Font(R.font.roboto_condensed_bold, FontWeight.Bold, FontStyle.Normal),
+)
+
 /** Verbatim directional surface edge highlight from NuvioMobile Gradients.kt. */
 val NuvioSurfaceEdge = Brush.verticalGradient(
     listOf(Color.White.copy(alpha = 0.16f), Color.White.copy(alpha = 0.04f)),

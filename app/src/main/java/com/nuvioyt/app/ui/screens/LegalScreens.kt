@@ -272,7 +272,7 @@ fun OpenSourceLicensesScreen() {
             color = MaterialTheme.nuvioPalette.textMuted,
         )
         Text(
-            text = "License metadata is missing for com.github.TeamNewPipe:nanojson (github.com/TeamNewPipe/nanojson) and com.github.rikkahub:hugeicons-compose (github.com/rikkahub/hugeicons-compose). Review their upstream license notices before redistribution.",
+            text = "License metadata is missing for com.github.TeamNewPipe:nanojson (github.com/TeamNewPipe/nanojson). Review its upstream license notice before redistribution.",
             modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.nuvioPalette.textMuted,
