@@ -1,6 +1,7 @@
 import { DownloadCTA } from "@/components/sections/DownloadCTA";
 import { FeatureHighlights } from "@/components/sections/FeatureHighlights";
 import { Hero } from "@/components/sections/Hero";
+import { MusicCompanion } from "@/components/sections/MusicCompanion";
 import { OpenSource } from "@/components/sections/OpenSource";
 import { Philosophy } from "@/components/sections/Philosophy";
 import { Showcase } from "@/components/sections/Showcase";
@@ -16,6 +17,7 @@ export default function HomePage() {
       <FeatureHighlights />
       <Philosophy />
       <OpenSource />
+      <MusicCompanion />
       <DownloadCTA />
     </>
   );

@@ -1,6 +1,7 @@
 import "server-only";
 
-import { GITHUB_OWNER, GITHUB_REPO } from "./site";
+import { GITHUB_OWNER, GITHUB_REPO, MUSIC_GITHUB_REPO } from "./site";
+import { MUSIC_RELEASE_SNAPSHOT } from "./data/music-release-snapshot";
 import {
   RELEASE_SNAPSHOT,
   type Release,
@@ -85,38 +86,45 @@ function normalizeRelease(r: GhRelease): Release {
 }
 
 /** Latest stable release, falling back to the bundled snapshot on failure. */
-export async function getLatestRelease(): Promise<Release> {
+export async function getLatestRelease(
+  repo: string = GITHUB_REPO,
+  fallback: Release = RELEASE_SNAPSHOT,
+): Promise<Release> {
   try {
     const res = await fetch(
-      `${API}/repos/${GITHUB_OWNER}/${GITHUB_REPO}/releases/latest`,
+      `${API}/repos/${GITHUB_OWNER}/${repo}/releases/latest`,
       { headers: ghHeaders(), next: { revalidate: REVALIDATE } },
     );
     if (!res.ok) throw new Error(`GitHub responded ${res.status}`);
     const data = (await res.json()) as GhRelease;
     return normalizeRelease(data);
   } catch {
-    return RELEASE_SNAPSHOT;
+    return fallback;
   }
 }
 
 /** Recent releases for changelog context (excluding drafts). */
-export async function getRecentReleases(limit = 5): Promise<Release[]> {
+export async function getRecentReleases(
+  limit = 5,
+  repo: string = GITHUB_REPO,
+  fallback: Release = RELEASE_SNAPSHOT,
+): Promise<Release[]> {
   try {
     const res = await fetch(
-      `${API}/repos/${GITHUB_OWNER}/${GITHUB_REPO}/releases?per_page=${limit}`,
+      `${API}/repos/${GITHUB_OWNER}/${repo}/releases?per_page=${limit}`,
       { headers: ghHeaders(), next: { revalidate: REVALIDATE } },
     );
     if (!res.ok) throw new Error(`GitHub responded ${res.status}`);
     const data = (await res.json()) as GhRelease[];
     return data.filter((r) => !r.draft).map(normalizeRelease);
   } catch {
-    return [RELEASE_SNAPSHOT];
+    return [fallback];
   }
 }
 
-export async function getRepoStats(): Promise<RepoStats> {
+export async function getRepoStats(repo: string = GITHUB_REPO): Promise<RepoStats> {
   try {
-    const res = await fetch(`${API}/repos/${GITHUB_OWNER}/${GITHUB_REPO}`, {
+    const res = await fetch(`${API}/repos/${GITHUB_OWNER}/${repo}`, {
       headers: ghHeaders(),
       next: { revalidate: REVALIDATE },
     });
@@ -137,6 +145,18 @@ export async function getRepoStats(): Promise<RepoStats> {
   } catch {
     return { stars: 0, forks: 0, openIssues: 0, license: null, source: "unavailable" };
   }
+}
+
+export async function getLatestMusicRelease(): Promise<Release> {
+  return getLatestRelease(MUSIC_GITHUB_REPO, MUSIC_RELEASE_SNAPSHOT);
+}
+
+export async function getRecentMusicReleases(limit = 5): Promise<Release[]> {
+  return getRecentReleases(limit, MUSIC_GITHUB_REPO, MUSIC_RELEASE_SNAPSHOT);
+}
+
+export async function getMusicRepoStats(): Promise<RepoStats> {
+  return getRepoStats(MUSIC_GITHUB_REPO);
 }
 
 /** Human-readable byte size, e.g. 10156358 -> "9.7 MB". */
@@ -163,20 +183,25 @@ export function formatReleaseDate(iso: string): string {
   });
 }
 
-/** Extracts a bullet list under a "### <section>" heading from release notes. */
+/** Extracts a bullet list under a "### <section>" heading from release notes, falling back to "What's Changed". */
 export function extractHighlights(body: string, section = "Highlights"): string[] {
   if (!body) return [];
-  const lines = body.split("\n");
-  const start = lines.findIndex((l) =>
-    new RegExp(`^#{1,6}\\s*${section}`, "i").test(l.trim()),
-  );
-  if (start === -1) return [];
-  const out: string[] = [];
-  for (let i = start + 1; i < lines.length; i += 1) {
-    const line = lines[i].trim();
-    if (/^#{1,6}\s/.test(line)) break;
-    const m = line.match(/^[-*]\s+(.*)$/);
-    if (m) out.push(m[1].replace(/\s+/g, " ").trim());
-  }
-  return out;
+  const parseSection = (heading: string): string[] => {
+    const lines = body.split("\n");
+    const start = lines.findIndex((l) =>
+      new RegExp(`^#{1,6}\\s*${heading}`, "i").test(l.trim()),
+    );
+    if (start === -1) return [];
+    const out: string[] = [];
+    for (let i = start + 1; i < lines.length; i += 1) {
+      const line = lines[i].trim();
+      if (/^#{1,6}\s/.test(line)) break;
+      const m = line.match(/^[-*]\s+(.*)$/);
+      if (m) out.push(m[1].replace(/\s+/g, " ").trim());
+    }
+    return out;
+  };
+  const primary = parseSection(section);
+  if (primary.length > 0) return primary;
+  return parseSection("What's Changed");
 }

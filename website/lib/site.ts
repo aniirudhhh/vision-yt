@@ -3,8 +3,10 @@ export const SITE_URL =
 
 export const GITHUB_OWNER = "aniirudhhh";
 export const GITHUB_REPO = "vision-yt";
+export const MUSIC_GITHUB_REPO = "vision-music";
 
 const GH = `https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}`;
+const MUSIC_GH = `https://github.com/${GITHUB_OWNER}/${MUSIC_GITHUB_REPO}`;
 
 export const site = {
   name: "VISION",
@@ -91,10 +93,87 @@ export const screenshots: Screenshot[] = [
   },
 ];
 
+export const musicSite = {
+  name: "VISION Music",
+  tagline: "A quieter way to listen.",
+  shortDescription:
+    "An AMOLED-first Android music client with AutoMix, official music videos, and synced lyrics.",
+  description:
+    "VISION Music is a focused Android music app built around dual-source streaming, DJ-style AutoMix transitions, synced lyrics, offline Smart Downloads, and a calm dark or light interface.",
+  positioning: "Android 8.0+ · On-device first · Optional sign-in",
+  android: {
+    minSdk: 26,
+    minAndroidLabel: "Android 8.0 (Oreo)",
+    targetSdk: 36,
+  },
+  github: {
+    owner: GITHUB_OWNER,
+    repo: MUSIC_GITHUB_REPO,
+    url: MUSIC_GH,
+    releases: `${MUSIC_GH}/releases`,
+    latestRelease: `${MUSIC_GH}/releases/latest`,
+    issues: `${MUSIC_GH}/issues`,
+    newIssue: `${MUSIC_GH}/issues/new`,
+    clone: `${MUSIC_GH}.git`,
+  },
+  logo: {
+    src: "/images/vision-music-logo.png",
+    alt: "VISION Music app icon",
+    width: 512,
+    height: 512,
+  },
+} as const;
+
+export const musicScreenshots: Screenshot[] = [];
+
+export const musicThirdParty: ThirdParty[] = [
+  {
+    name: "BitChord",
+    role: "Design and UI inspiration",
+    url: "https://github.com/TeamBitChord/BitChord",
+  },
+  {
+    name: "Jetpack Compose & Material 3",
+    role: "User interface and theming",
+    url: "https://developer.android.com/jetpack/compose",
+  },
+  {
+    name: "AndroidX Media3",
+    role: "Dual-deck audio and video playback",
+    url: "https://developer.android.com/media/media3",
+  },
+  {
+    name: "NewPipeExtractor",
+    role: "On-device stream resolution",
+    url: "https://github.com/TeamNewPipe/NewPipeExtractor",
+  },
+  {
+    name: "LRCLIB",
+    role: "Synced lyrics lookups",
+    url: "https://lrclib.net/",
+  },
+  {
+    name: "ONNX Runtime",
+    role: "Optional on-device beat and vocal analysis",
+    url: "https://onnxruntime.ai/",
+  },
+  {
+    name: "Coil",
+    role: "Artwork loading and caching",
+    url: "https://coil-kt.github.io/coil/",
+  },
+  {
+    name: "Haze",
+    role: "Frosted glass surfaces",
+    url: "https://github.com/chrisbanes/haze",
+  },
+];
+
 export type NavItem = { href: string; label: string };
 
 export const primaryNav: NavItem[] = [
   { href: "/features", label: "Features" },
+  { href: "/music", label: "Music" },
   { href: "/download", label: "Download" },
   { href: "/faq", label: "FAQ" },
   { href: "/about", label: "About" },
@@ -105,6 +184,7 @@ export const footerNav: { title: string; items: NavItem[] }[] = [
     title: "Product",
     items: [
       { href: "/features", label: "Features" },
+      { href: "/music", label: "VISION Music" },
       { href: "/download", label: "Download" },
       { href: "/faq", label: "FAQ" },
       { href: "/about", label: "About" },
