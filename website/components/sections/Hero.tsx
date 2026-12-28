@@ -28,16 +28,16 @@ export async function Hero() {
           <Reveal>
             <Link
               href="/music"
-              className="group mb-5 inline-flex items-center gap-2.5 rounded-full border border-line-strong bg-surface/80 px-3.5 py-1.5 text-xs text-muted backdrop-blur-md transition-colors hover:border-muted hover:text-fg-strong"
+              className="group mb-5 inline-flex items-center gap-2.5 rounded-full border border-line-strong bg-surface/80 py-1 pl-1 pr-3 text-xs leading-none text-muted backdrop-blur-md transition-colors hover:border-muted hover:text-fg-strong"
             >
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-fg-strong px-2 py-0.5 text-[0.625rem] font-semibold uppercase tracking-wider text-ink">
+              <span className="inline-flex h-5 items-center rounded-full bg-fg-strong px-2.5 text-[0.625rem] font-semibold uppercase leading-none tracking-wider text-ink">
                 New
               </span>
-              <span className="font-medium text-fg">
+              <span className="font-medium leading-none text-fg">
                 Introducing VISION Music
               </span>
               <ArrowRight
-                className="size-3.5 text-faint transition-transform duration-200 group-hover:translate-x-0.5 group-hover:text-fg"
+                className="size-3.5 shrink-0 text-faint transition-transform duration-200 group-hover:translate-x-0.5 group-hover:text-fg"
                 aria-hidden="true"
               />
             </Link>
