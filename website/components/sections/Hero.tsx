@@ -1,4 +1,6 @@
+import { ArrowRight } from "lucide-react";
 import Image from "next/image";
+import Link from "next/link";
 import { Button } from "@/components/ui/Button";
 import { DeviceFrame } from "@/components/ui/DeviceFrame";
 import { Reveal } from "@/components/ui/Reveal";
@@ -24,6 +26,24 @@ export async function Hero() {
       <div className="container-page relative grid items-center gap-16 lg:grid-cols-[1.05fr_0.95fr]">
         <div className="flex flex-col items-center text-center lg:items-start lg:text-left">
           <Reveal>
+            <Link
+              href="/music"
+              className="group mb-5 inline-flex items-center gap-2.5 rounded-full border border-line-strong bg-surface/80 px-3.5 py-1.5 text-xs text-muted backdrop-blur-md transition-colors hover:border-muted hover:text-fg-strong"
+            >
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-fg-strong px-2 py-0.5 text-[0.625rem] font-semibold uppercase tracking-wider text-ink">
+                New
+              </span>
+              <span className="font-medium text-fg">
+                Introducing VISION Music
+              </span>
+              <ArrowRight
+                className="size-3.5 text-faint transition-transform duration-200 group-hover:translate-x-0.5 group-hover:text-fg"
+                aria-hidden="true"
+              />
+            </Link>
+          </Reveal>
+
+          <Reveal delay={0.03}>
             <span className="eyebrow">{site.positioning}</span>
           </Reveal>
 
