@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
+import android.os.PowerManager
 import android.util.Log
 import androidx.annotation.OptIn
 import androidx.core.app.NotificationCompat
@@ -63,7 +64,40 @@ object PlayerBridge {
     private var controllerFuture: ListenableFuture<MediaController>? = null
 
     @Volatile
+    private var transitionWakeLock: PowerManager.WakeLock? = null
+
+    fun acquireTransitionWakeLock(context: Context, timeoutMs: Long = 45_000L) {
+        runCatching {
+            val pm = context.applicationContext.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
+            val wl = transitionWakeLock ?: pm.newWakeLock(
+                PowerManager.PARTIAL_WAKE_LOCK,
+                "vision:track_transition",
+            ).apply {
+                setReferenceCounted(false)
+            }.also { transitionWakeLock = it }
+            if (!wl.isHeld) {
+                wl.acquire(timeoutMs)
+                Log.d(TAG, "Acquired transition wake lock (${timeoutMs}ms)")
+            }
+        }
+    }
+
+    fun releaseTransitionWakeLock() {
+        runCatching {
+            transitionWakeLock?.let { wl ->
+                if (wl.isHeld) {
+                    wl.release()
+                    Log.d(TAG, "Released transition wake lock")
+                }
+            }
+        }
+    }
+
+    @Volatile
     var isVideoActive: Boolean = false
+
+    @Volatile
+    var isTransitioningTrack: Boolean = false
 
     @Volatile
     var currentMetadata: MediaMetadata = MediaMetadata.EMPTY
@@ -258,11 +292,13 @@ object PlayerBridge {
     }
 
     fun releasePlayer() {
+        releaseTransitionWakeLock()
         controllerFuture?.let { future ->
             runCatching { MediaController.releaseFuture(future) }
         }
         controllerFuture = null
         currentMetadata = MediaMetadata.EMPTY
+        isTransitioningTrack = false
         clearSnapshot()
         exoPlayer?.let {
             it.stop()
@@ -382,6 +418,20 @@ class PlaybackService : MediaSessionService() {
 
         override fun seekToPreviousMediaItem() = seekToPrevious()
 
+        override fun getPlaybackState(): Int {
+            val real = super.getPlaybackState()
+            // Keep Media3's MediaNotificationManager in foreground during async track transitions
+            // so it never demotes on STATE_ENDED/IDLE and later crashes with
+            // ForegroundServiceStartNotAllowedException when the next track's artwork loads.
+            return if (PlayerBridge.isTransitioningTrack &&
+                (real == Player.STATE_ENDED || real == Player.STATE_IDLE)
+            ) {
+                Player.STATE_BUFFERING
+            } else {
+                real
+            }
+        }
+
         override fun getMediaMetadata(): MediaMetadata {
             val override = PlayerBridge.currentMetadata
             return if (override != MediaMetadata.EMPTY) override else super.getMediaMetadata()
@@ -436,6 +486,22 @@ class PlaybackService : MediaSessionService() {
         setMediaNotificationProvider(provider)
 
         val rawPlayer = PlayerBridge.getOrCreatePlayer(this)
+        rawPlayer.addListener(object : Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                when (playbackState) {
+                    Player.STATE_ENDED -> {
+                        if (PlayerBridge.hasNextProvider()) {
+                            PlayerBridge.isTransitioningTrack = true
+                            PlayerBridge.acquireTransitionWakeLock(this@PlaybackService)
+                        }
+                    }
+                    Player.STATE_READY -> {
+                        PlayerBridge.isTransitioningTrack = false
+                        PlayerBridge.releaseTransitionWakeLock()
+                    }
+                }
+            }
+        })
         val sessionPlayer = VisionSessionPlayer(rawPlayer)
 
         val session = MediaSession.Builder(this, sessionPlayer)
@@ -444,6 +510,11 @@ class PlaybackService : MediaSessionService() {
             .build()
 
         mediaSession = session
+        setListener(object : Listener {
+            override fun onForegroundServiceStartNotAllowedException() {
+                Log.w(TAG, "Suppressed ForegroundServiceStartNotAllowedException while in background")
+            }
+        })
         // CRITICAL: explicitly register with MediaSessionService so MediaNotificationManager
         // promotes to foreground and drives Control Panel / Lock Screen / Samsung Now Bar!
         addSession(session)
@@ -459,6 +530,15 @@ class PlaybackService : MediaSessionService() {
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
 
+    override fun onUpdateNotification(session: MediaSession, startInForegroundRequired: Boolean) {
+        val stayFg = startInForegroundRequired || PlayerBridge.isTransitioningTrack
+        try {
+            super.onUpdateNotification(session, stayFg)
+        } catch (err: Throwable) {
+            Log.w(TAG, "onUpdateNotification($stayFg) blocked in background: ${err.message}")
+        }
+    }
+
     internal fun refreshNotification(forceForeground: Boolean) {
         val session = mediaSession ?: return
         val now = System.currentTimeMillis()
@@ -466,7 +546,7 @@ class PlaybackService : MediaSessionService() {
         isUpdatingNotification = true
         lastNotificationUpdateMs = now
         try {
-            onUpdateNotification(session, forceForeground)
+            onUpdateNotification(session, forceForeground || PlayerBridge.isTransitioningTrack)
             Log.d(TAG, "onUpdateNotification(fg=$forceForeground) title=${PlayerBridge.currentMetadata.title}")
         } catch (err: Throwable) {
             Log.w(TAG, "onUpdateNotification failed: ${err.message}")

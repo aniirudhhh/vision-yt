@@ -357,7 +357,7 @@ fun PlayerScreen(
         mutableStateOf(RelatedVideosClient.buildFallbackChips(relatedAuthor, relatedTitle))
     }
     var selectedChipId by remember(currentItem.id) { mutableStateOf(relatedChips.firstOrNull()?.id ?: "all") }
-    var watchNextVideos by remember(currentItem.id) { mutableStateOf<List<VideoItem>>(emptyList()) }
+    var watchNextVideos by remember { mutableStateOf<List<VideoItem>>(emptyList()) }
     var isLoadingWatchNext by remember(currentItem.id) { mutableStateOf(true) }
     var nextRelatedToken by remember(currentItem.id) { mutableStateOf<String?>(null) }
     var isLoadingMoreRelated by remember(currentItem.id) { mutableStateOf(false) }
@@ -365,10 +365,16 @@ fun PlayerScreen(
     var chipFilteredVideos by remember(currentItem.id) { mutableStateOf<List<VideoItem>?>(null) }
     var isLoadingChipVideos by remember(currentItem.id) { mutableStateOf(false) }
 
-    // Smoothly scroll back to top of details/related whenever switching videos
+    // Scroll calmly back to top of details/related whenever switching videos (single scroll call — no double animation!)
     LaunchedEffect(host.videoSwitchCount) {
         if (host.videoSwitchCount > 0) {
-            runCatching { portraitListState.animateScrollToItem(0) }
+            runCatching {
+                if (portraitListState.firstVisibleItemIndex > 2) {
+                    portraitListState.scrollToItem(0)
+                } else if (portraitListState.firstVisibleItemIndex > 0 || portraitListState.firstVisibleItemScrollOffset > 0) {
+                    portraitListState.animateScrollToItem(0)
+                }
+            }
         }
     }
 
@@ -398,9 +404,10 @@ fun PlayerScreen(
 
     // Combined "All" pool (prefers real Watch-Next items, falls back to bundle/queue related)
     val allRelatedPool = remember(watchNextVideos, host.bundle?.related, host.queue, currentItem.id) {
+        val fromWatchNext = watchNextVideos.filter { it.id != currentItem.id && !it.isLive }
         val fromQueue = host.queue.filter { it.id != currentItem.id && !it.isLive }
         val fromBundle = host.bundle?.related.orEmpty().filter { it.id != currentItem.id && !it.isLive }
-        (watchNextVideos + fromBundle + fromQueue).distinctBy { it.id }
+        (fromWatchNext + fromBundle + fromQueue).distinctBy { it.id }
     }
 
     val activeChip = relatedChips.firstOrNull { it.id == selectedChipId } ?: relatedChips.firstOrNull()
@@ -1568,7 +1575,7 @@ fun PlayerScreen(
                     val isLoadingRelated = displayedRelatedVideos.isEmpty() && (
                         isLoadingChipVideos ||
                             (!isAllChipActive && chipFilteredVideos == null) ||
-                            (isAllChipActive && (isLoadingWatchNext || host.isLoadingStream))
+                            (isAllChipActive && isLoadingWatchNext)
                         )
                     if (isLoadingRelated) {
                         item(key = "related_loading") {
@@ -1597,7 +1604,6 @@ fun PlayerScreen(
                                 onClick = {
                                     controlsVisible = false
                                     host.playRelated(item, fromList = displayedRelatedVideos)
-                                    scope.launch { portraitListState.animateScrollToItem(0) }
                                 },
                                 onChannelClick = if (item.author.isNotBlank() || item.uploaderUrl.isNotBlank()) {
                                     {
@@ -1613,8 +1619,9 @@ fun PlayerScreen(
                                 } else null,
                                 onMoreClick = { onMoreClick(item) },
                                 modifier = Modifier.animateItem(
-                                    fadeInSpec = tween(220),
-                                    fadeOutSpec = tween(140),
+                                    fadeInSpec = tween(180),
+                                    placementSpec = null,
+                                    fadeOutSpec = tween(120),
                                 ),
                             )
                         }

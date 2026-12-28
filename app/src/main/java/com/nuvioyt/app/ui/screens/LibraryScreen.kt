@@ -108,6 +108,10 @@ fun LibraryScreen(
         }
     }
 
+    LaunchedEffect(tab, openDownloadsToken) {
+        if (tab == 1) DownloadStore.pruneMissingDownloads()
+    }
+
     LaunchedEffect(isOnline) {
         if (!isOnline) {
             if (tab != 1) {

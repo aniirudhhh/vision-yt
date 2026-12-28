@@ -200,6 +200,7 @@ class PlayerHost(
     private var sponsorNoticeJob: Job? = null
     private var prewarmedBundle: StreamBundle? = null
     private var prewarmedForVideoId: String? = null
+    private var lastPrefetchedNextId: String? = null
 
     val currentItem: VideoItem?
         get() = queue.getOrNull(currentIndex)
@@ -317,12 +318,16 @@ class PlayerHost(
                         }
                         else -> {
                             isBuffering = false
+                            PlayerBridge.isTransitioningTrack = false
+                            PlayerBridge.releaseTransitionWakeLock()
                             errorMsg = "Playback error: ${error.errorCodeName}"
                         }
                     }
                 }
                 else -> {
                     isBuffering = false
+                    PlayerBridge.isTransitioningTrack = false
+                    PlayerBridge.releaseTransitionWakeLock()
                     errorMsg = "Playback error: ${error.errorCodeName}"
                 }
             }
@@ -332,6 +337,8 @@ class PlayerHost(
             isBuffering = playbackState == Player.STATE_BUFFERING || isLoadingStream
             if (playbackState == Player.STATE_READY) {
                 stallWatchdogJob?.cancel()
+                PlayerBridge.isTransitioningTrack = false
+                PlayerBridge.releaseTransitionWakeLock()
                 errorMsg = null
                 isRecovering = false
                 isVideoTransitioning = false
@@ -348,6 +355,8 @@ class PlayerHost(
             if (playbackState == Player.STATE_ENDED) {
                 if (sleepTimerRemainingSec == -1) {
                     sleepTimerRemainingSec = 0
+                    PlayerBridge.isTransitioningTrack = false
+                    PlayerBridge.releaseTransitionWakeLock()
                     exoPlayer.pause()
                     return
                 }
@@ -359,13 +368,20 @@ class PlayerHost(
                     }
                     VisionRepeatMode.ALL -> {
                         if (queue.isNotEmpty()) {
+                            PlayerBridge.isTransitioningTrack = true
+                            PlayerBridge.acquireTransitionWakeLock(context)
                             playAt((currentIndex + 1) % queue.size)
                             return
                         }
                     }
                     VisionRepeatMode.OFF -> {
                         if (AppSettingsStore.current.autoplayRadio && currentIndex + 1 < queue.size) {
+                            PlayerBridge.isTransitioningTrack = true
+                            PlayerBridge.acquireTransitionWakeLock(context)
                             playAt(currentIndex + 1)
+                        } else {
+                            PlayerBridge.isTransitioningTrack = false
+                            PlayerBridge.releaseTransitionWakeLock()
                         }
                     }
                 }
@@ -476,7 +492,6 @@ class PlayerHost(
                         "NuvioYTPlayer",
                         "Recovered ${item.id} ($reason) -> client=${merged.sourceClient} HLS at ${pos}ms in ${System.currentTimeMillis() - t0}ms (attempt=$refreshAttempts)",
                     )
-                    exoPlayer.stop()
                     exoPlayer.setMediaSource(hls)
                     exoPlayer.prepare()
                     if (pos > 0L) exoPlayer.seekTo(pos)
@@ -889,6 +904,18 @@ class PlayerHost(
                 TasteStore.recordPosition(item.id, pos, dur)
             }
         }
+        // Silently refresh the next queued track's URL in the last 35s so background
+        // auto-advance starts immediately without hitting an expired stream or Doze stall.
+        if (item != null && !item.isLive && dur > 0L && (dur - pos) in 5_000L..35_000L) {
+            val nextItem = queue.getOrNull(currentIndex + 1)
+                ?: if (repeatMode == VisionRepeatMode.ALL) queue.firstOrNull() else null
+            if (nextItem != null && nextItem.id != item.id && lastPrefetchedNextId != nextItem.id) {
+                lastPrefetchedNextId = nextItem.id
+                scope.launch {
+                    runCatchingCancellable { YouTubeEngine.prefetchStreamData(nextItem.id) }
+                }
+            }
+        }
         // Silently pre-warm a fresh URL once a VISIONOS stream passes 38s age,
         // so YouTube's ~48–64s Range 403 cutoff recovers instantly instead of pausing ~1.5s.
         val b = bundle
@@ -960,6 +987,9 @@ class PlayerHost(
         skippedSponsorUuids.clear()
         prewarmedBundle = null
         prewarmedForVideoId = null
+        lastPrefetchedNextId = null
+        PlayerBridge.isTransitioningTrack = false
+        PlayerBridge.releaseTransitionWakeLock()
         isRecovering = false
         refreshAttempts = 0
         failedClients.clear()
@@ -1122,7 +1152,6 @@ class PlayerHost(
         syncSnapshot()
         PlayerBridge.ensureServiceStarted(context)
 
-        exoPlayer.stop()
         exoPlayer.setMediaSource(source)
         exoPlayer.prepare()
         if (startPosMs > 0L) exoPlayer.seekTo(startPosMs)
@@ -1196,6 +1225,9 @@ class PlayerHost(
         skippedSponsorUuids.clear()
         prewarmedBundle = null
         prewarmedForVideoId = null
+        lastPrefetchedNextId = null
+        PlayerBridge.isTransitioningTrack = true
+        PlayerBridge.acquireTransitionWakeLock(context)
         isRecovering = false
         refreshAttempts = 0
         failedClients.clear()
@@ -1219,7 +1251,7 @@ class PlayerHost(
 
         // Prefer private offline download when present (zero network, instant playback!)
         val offline = DownloadStore.getCompleted(item.id)
-        if (offline != null && offline.hasValidFiles()) {
+        if (offline != null && offline.hasValidFiles(context)) {
             val durSec = offline.video.durationSec.takeIf { it > 0L } ?: item.durationSec
             val syntheticBundle = StreamBundle(
                 videoId = item.id,
@@ -1241,9 +1273,9 @@ class PlayerHost(
             selectedQuality = QualityOption(
                 label = offline.qualityLabel,
                 height = offline.height,
-                videoUrl = offline.videoPath ?: offline.audioPath.orEmpty(),
-                audioUrl = if (offline.videoPath != null) offline.audioPath else null,
-                isAdaptive = offline.videoPath != null && offline.audioPath != null,
+                videoUrl = offline.publicUri ?: offline.videoPath ?: offline.audioPath.orEmpty(),
+                audioUrl = if (offline.publicUri == null && offline.videoPath != null) offline.audioPath else null,
+                isAdaptive = offline.publicUri == null && offline.videoPath != null && offline.audioPath != null,
                 codecHint = offline.codecHint,
             )
             isLoadingStream = false
@@ -1262,6 +1294,11 @@ class PlayerHost(
 
             val localFactory = DefaultDataSource.Factory(context)
             val localSource = when {
+                offline.publicUri != null -> {
+                    val uri = Uri.parse(offline.publicUri)
+                    ProgressiveMediaSource.Factory(localFactory)
+                        .createMediaSource(MediaItem.Builder().setUri(uri).setMediaMetadata(meta).build())
+                }
                 offline.videoPath != null && offline.audioPath != null -> {
                     val vUri = Uri.fromFile(java.io.File(offline.videoPath))
                     val aUri = Uri.fromFile(java.io.File(offline.audioPath))
@@ -1287,7 +1324,6 @@ class PlayerHost(
 
             PlayerBridge.ensureServiceStarted(context)
             syncSnapshot()
-            exoPlayer.stop()
             exoPlayer.setMediaSource(localSource)
             exoPlayer.prepare()
             if (resumeMs > 0L) exoPlayer.seekTo(resumeMs)
@@ -1347,7 +1383,6 @@ class PlayerHost(
                             .setLoadErrorHandlingPolicy(loadErrorPolicy)
                             .createMediaSource(MediaItem.Builder().setUri(data.hlsUrl).setMediaMetadata(meta).build())
                         PlayerBridge.ensureServiceStarted(context)
-                        exoPlayer.stop()
                         exoPlayer.setMediaSource(hls)
                         exoPlayer.prepare()
                         exoPlayer.volume = 1f
@@ -1376,6 +1411,8 @@ class PlayerHost(
                             playOption(initial, startPosMs = resumeMs, useAbrAuto = true)
                         } else {
                             isBuffering = false
+                            PlayerBridge.isTransitioningTrack = false
+                            PlayerBridge.releaseTransitionWakeLock()
                             reportPlayerFailure(
                                 tag = "no_playable_streams_initial",
                                 videoId = item.id,
@@ -1417,6 +1454,8 @@ class PlayerHost(
                     isLoadingStream = false
                     isBuffering = false
                     isVideoTransitioning = false
+                    PlayerBridge.isTransitioningTrack = false
+                    PlayerBridge.releaseTransitionWakeLock()
                     reportPlayerFailure(
                         tag = "load_stream_failed",
                         videoId = item.id,

@@ -50,8 +50,12 @@ data class DownloadEntry(
     val audioPath: String? = null,
     val totalBytes: Long = 0L,
     val completedAtMs: Long = 0L,
+    val publicUri: String? = null,
 ) {
-    fun hasValidFiles(): Boolean {
+    fun hasValidFiles(context: Context? = null): Boolean {
+        if (publicUri != null) {
+            return if (context != null) PublicDownloadExporter.publicFileExists(context, publicUri) else true
+        }
         val vOk = videoPath == null || File(videoPath).let { it.exists() && it.length() > 0L }
         val aOk = audioPath == null || File(audioPath).let { it.exists() && it.length() > 0L }
         return vOk && aOk && (videoPath != null || audioPath != null)
@@ -120,7 +124,7 @@ object DownloadStore {
                 val loaded = runCatching {
                     if (idx.exists()) json.decodeFromString<List<DownloadEntry>>(idx.readText()) else emptyList()
                 }.getOrDefault(emptyList())
-                val valid = loaded.filter { it.hasValidFiles() }
+                val valid = loaded.filter { it.hasValidFiles(ctx) }
                 _completed.value = valid.sortedByDescending { it.completedAtMs }
                 if (valid.size != loaded.size) {
                     persist(valid)
@@ -143,8 +147,30 @@ object DownloadStore {
         initialization.await()
     }
 
-    fun getCompleted(videoId: String): DownloadEntry? =
-        _completed.value.firstOrNull { it.video.id == videoId && it.hasValidFiles() }
+    fun getCompleted(videoId: String): DownloadEntry? {
+        val ctx = appContext
+        val entry = _completed.value.firstOrNull { it.video.id == videoId } ?: return null
+        if (!entry.hasValidFiles(ctx)) {
+            pruneMissingDownloads()
+            return null
+        }
+        return entry
+    }
+
+    /** Removes Library entries whose underlying file was deleted from `Downloads/VISION/` or app storage. */
+    fun pruneMissingDownloads() {
+        val ctx = appContext ?: return
+        scope.launch {
+            synchronized(completedLock) {
+                val cur = _completed.value
+                val valid = cur.filter { it.hasValidFiles(ctx) }
+                if (valid.size != cur.size) {
+                    _completed.value = valid
+                    persist(valid)
+                }
+            }
+        }
+    }
 
     fun isDownloaded(videoId: String): Boolean = getCompleted(videoId) != null
 
@@ -333,6 +359,37 @@ object DownloadStore {
                     }
                 }
 
+                val exported = if (AppSettingsStore.current.saveDownloadsToPublicStorage) {
+                    updateActive(
+                        video.id,
+                        ActiveDownload(
+                            video = video,
+                            qualityLabel = qLabel,
+                            isAudioOnly = audioOnly,
+                            downloadedBytes = totalSize,
+                            totalBytes = totalSize,
+                            statusText = "Saving to Downloads…",
+                        ),
+                    )
+                    appContext?.let { ctx ->
+                        PublicDownloadExporter.exportToPublicDownloads(
+                            context = ctx,
+                            title = video.title,
+                            qualityLabel = qLabel,
+                            videoFile = videoFile,
+                            audioFile = audioFile,
+                            isAudioOnly = audioOnly,
+                        )
+                    }
+                } else {
+                    null
+                }
+
+                // Single-copy storage: once exported to Downloads/VISION, delete the private staging copy immediately!
+                if (exported != null) {
+                    itemDir.deleteRecursively()
+                }
+
                 val entry = DownloadEntry(
                     video = video.copy(durationSec = if (durationSec > 0L) durationSec else video.durationSec),
                     qualityLabel = qLabel,
@@ -341,10 +398,11 @@ object DownloadStore {
                     codecHint = if (audioOnly) {
                         if (option.audioDash?.mimeType?.contains("webm") == true) "Opus" else "AAC"
                     } else option.codecHint,
-                    videoPath = videoFile?.absolutePath,
-                    audioPath = audioFile?.absolutePath,
-                    totalBytes = totalSize,
+                    videoPath = if (exported == null) videoFile?.absolutePath else null,
+                    audioPath = if (exported == null) audioFile?.absolutePath else null,
+                    totalBytes = exported?.sizeBytes ?: totalSize,
                     completedAtMs = System.currentTimeMillis(),
+                    publicUri = exported?.uri?.toString(),
                 )
                 synchronized(completedLock) {
                     val updated = listOf(entry) + _completed.value.filterNot { it.video.id == video.id }
@@ -411,11 +469,17 @@ object DownloadStore {
     }
 
     fun deleteDownload(videoId: String) {
-        synchronized(completedLock) {
+        val removed = synchronized(completedLock) {
+            val found = _completed.value.firstOrNull { it.video.id == videoId }
             _completed.value = _completed.value.filterNot { it.video.id == videoId }
+            found
         }
         scope.launch {
             synchronized(completedLock) { persist(_completed.value) }
+            val ctx = appContext
+            if (ctx != null && removed?.publicUri != null) {
+                PublicDownloadExporter.deletePublicFile(ctx, removed.publicUri)
+            }
             val dir = rootDir ?: return@launch
             runCatching {
                 File(dir, videoId.replace(Regex("[^A-Za-z0-9_-]"), "_")).deleteRecursively()

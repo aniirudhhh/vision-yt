@@ -946,6 +946,7 @@ private fun DataSubPage(
     onResetDefaults: () -> Unit,
 ) {
     val palette = MaterialTheme.nuvioPalette
+    val settings by AppSettingsStore.state.collectAsState()
     val profile = remember(refreshToken) { TasteStore.profile }
     val cachedCount = remember(refreshToken) { YouTubeEngine.cachedStreamCount() }
     var confirmAction by remember { mutableStateOf<String?>(null) }
@@ -968,6 +969,19 @@ private fun DataSubPage(
                     StatRow("Recent searches", "${profile.searches.size}")
                     StatRow("Cached streams", "$cachedCount")
                 }
+                SettingsDividerFull()
+                SettingsSwitchRow(
+                    title = "Save to Downloads",
+                    description = if (settings.saveDownloadsToPublicStorage) {
+                        "Saved in Downloads/VISION"
+                    } else {
+                        "In-app only"
+                    },
+                    checked = settings.saveDownloadsToPublicStorage,
+                    onCheckedChange = { enabled ->
+                        AppSettingsStore.update { it.copy(saveDownloadsToPublicStorage = enabled) }
+                    },
+                )
             }
         }
 
