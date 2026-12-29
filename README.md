@@ -1,7 +1,7 @@
 <div align="center">
   <br />
   <img src="assets/vision-wordmark.png" alt="VISION" width="260" />
-  <p>A calm, monochrome YouTube client for Android.</p>
+  <p><strong>VISION (vision-yt)</strong> — A calm, open-source YouTube client for Android built with Jetpack Compose, Media3, and NewPipeExtractor.</p>
   <p>
     <img src="https://img.shields.io/github/v/release/aniirudhhh/vision-yt?style=flat-square&color=1a1a1a&labelColor=0d0d0d&label=release" alt="Release" />
     <img src="https://img.shields.io/badge/Android-8.0%2B-1a1a1a?style=flat-square&labelColor=0d0d0d" alt="Android 8.0+" />
@@ -9,7 +9,11 @@
     <img src="https://img.shields.io/badge/Media3-1.9.2-1a1a1a?style=flat-square&labelColor=0d0d0d" alt="Media3 1.9.2" />
   </p>
   <p>
-    <a href="#download">Download</a>
+    <a href="https://vision-yt.netlify.app/">Website</a>
+    &nbsp;&middot;&nbsp;
+    <a href="#download">Download APK</a>
+    &nbsp;&middot;&nbsp;
+    <a href="https://github.com/aniirudhhh/vision-music">VISION Music</a>
     &nbsp;&middot;&nbsp;
     <a href="#features">Features</a>
     &nbsp;&middot;&nbsp;

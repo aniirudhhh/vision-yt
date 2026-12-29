@@ -15,21 +15,48 @@ import {
   getRecentMusicReleases,
 } from "@/lib/github";
 import { buildMetadata } from "@/lib/metadata";
-import { musicScreenshots, musicSite, musicThirdParty } from "@/lib/site";
+import { SITE_URL, musicScreenshots, musicSite, musicThirdParty } from "@/lib/site";
 
 export const metadata = buildMetadata({
   title: "VISION Music",
   description:
-    "VISION Music for Android — high-quality dual-source audio, DJ-style AutoMix with optional ONNX beat and vocal models, official music videos, synced lyrics, and Smart Downloads.",
+    "VISION Music (vision-music) for Android — dual-source audio, DJ-style AutoMix with optional ONNX beat and vocal models, official music videos, synced lyrics, and Smart Downloads.",
   path: "/music",
   keywords: [
     "VISION Music",
+    "vision-music",
     "Android music player",
+    "YouTube Music client",
     "AutoMix",
     "synced lyrics",
+    "aniirudhhh",
     "APK",
   ],
 });
+
+const musicJsonLd = {
+  "@context": "https://schema.org",
+  "@type": "SoftwareApplication",
+  name: `${musicSite.name} (vision-music)`,
+  alternateName: ["VISION Music", "vision-music"],
+  operatingSystem: "Android 8.0+",
+  applicationCategory: "MultimediaApplication",
+  description: musicSite.description,
+  url: `${SITE_URL}/music`,
+  downloadUrl: musicSite.github.latestRelease,
+  codeRepository: musicSite.github.url,
+  sameAs: [musicSite.github.url],
+  offers: {
+    "@type": "Offer",
+    price: "0",
+    priceCurrency: "USD",
+  },
+  author: {
+    "@type": "Person",
+    name: musicSite.github.owner,
+    url: `https://github.com/${musicSite.github.owner}`,
+  },
+};
 
 export default async function MusicPage() {
   const [release, recent, stats] = await Promise.all([
@@ -42,6 +69,10 @@ export default async function MusicPage() {
 
   return (
     <>
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(musicJsonLd) }}
+      />
       {/* Hero */}
       <section className="relative overflow-hidden pt-32 pb-20 sm:pt-40 sm:pb-24">
         <div
