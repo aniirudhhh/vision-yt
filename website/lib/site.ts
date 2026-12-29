@@ -128,9 +128,9 @@ export const musicScreenshots: Screenshot[] = [];
 
 export const musicThirdParty: ThirdParty[] = [
   {
-    name: "BitChord",
-    role: "Design and UI inspiration",
-    url: "https://github.com/TeamBitChord/BitChord",
+    name: "NuvioMobile",
+    role: "Floating navbar and interface inspiration",
+    url: "https://github.com/NuvioMedia/NuvioMobile",
   },
   {
     name: "Jetpack Compose & Material 3",
