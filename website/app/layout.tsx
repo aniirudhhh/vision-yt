@@ -17,6 +17,13 @@ const jetbrainsSans = localFont({
   fallback: ["system-ui", "sans-serif"],
 });
 
+const caudexBold = localFont({
+  src: [{ path: "./fonts/Caudex-Bold.ttf", weight: "700", style: "normal" }],
+  variable: "--font-caudex",
+  display: "swap",
+  fallback: ["Georgia", "serif"],
+});
+
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
   title: {
@@ -78,7 +85,7 @@ export default function RootLayout({
   children,
 }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html lang="en" className={jetbrainsSans.variable}>
+    <html lang="en" className={`${jetbrainsSans.variable} ${caudexBold.variable}`}>
       <body className="min-h-dvh">
         <a
           href="#main"

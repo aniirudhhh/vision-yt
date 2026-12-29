@@ -1,5 +1,4 @@
 import { ArrowRight } from "lucide-react";
-import Image from "next/image";
 import Link from "next/link";
 import { Button } from "@/components/ui/Button";
 import { DeviceFrame } from "@/components/ui/DeviceFrame";
@@ -47,15 +46,13 @@ export async function Hero() {
             <span className="eyebrow">{site.positioning}</span>
           </Reveal>
 
-          <Reveal delay={0.05} className="mt-7">
-            <Image
-              src="/images/vision-wordmark-light.png"
-              alt="VISION"
-              width={257}
-              height={113}
-              priority
-              className="h-11 w-auto sm:h-14"
-            />
+          <Reveal delay={0.05} className="mt-6">
+            <p
+              aria-label="Vision"
+              className="font-serif text-[4rem] font-bold leading-none tracking-[-0.045em] text-[#EAE6DF] sm:text-[5.25rem]"
+            >
+              Vision
+            </p>
           </Reveal>
 
           <Reveal delay={0.1}>
