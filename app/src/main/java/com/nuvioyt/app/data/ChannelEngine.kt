@@ -46,6 +46,16 @@ data class ChannelTabPage(
     val sortOptionPages: Map<String, Page> = emptyMap(),
 )
 
+data class RemotePlaylistData(
+    val id: String,
+    val url: String,
+    val title: String,
+    val author: String,
+    val thumbnail: String,
+    val streamCount: Long,
+    val videos: List<VideoItem>,
+)
+
 data class ChannelSortOption(
     val label: String,
     val page: Page?,
@@ -210,6 +220,33 @@ object ChannelEngine {
             val info = PlaylistInfo.getInfo(service, playlistUrl)
             info.relatedItems.filterIsInstance<StreamInfoItem>().mapNotNull { it.toVideoItem() }
         }.getOrDefault(emptyList())
+    }
+
+    suspend fun loadPlaylist(playlistIdOrUrl: String): RemotePlaylistData? = withContext(Dispatchers.IO) {
+        val url = if (playlistIdOrUrl.startsWith("http", ignoreCase = true)) {
+            playlistIdOrUrl
+        } else {
+            "https://www.youtube.com/playlist?list=$playlistIdOrUrl"
+        }
+        runCatching {
+            val info = PlaylistInfo.getInfo(service, url)
+            val videos = info.relatedItems.filterIsInstance<StreamInfoItem>().mapNotNull { it.toVideoItem() }
+            val thumb = info.thumbnails.maxByOrNull { it.width }?.url
+                ?: videos.firstOrNull()?.thumbnail
+                ?: ""
+            RemotePlaylistData(
+                id = playlistIdOrUrl,
+                url = info.url ?: url,
+                title = info.name.orEmpty().ifBlank { "Playlist" },
+                author = info.uploaderName.orEmpty().ifBlank { "YouTube" },
+                thumbnail = thumb,
+                streamCount = info.streamCount.takeIf { it >= 0L } ?: videos.size.toLong(),
+                videos = videos,
+            )
+        }.getOrElse { err ->
+            Log.w(TAG, "Failed to load playlist $url: ${err.message}")
+            null
+        }
     }
 
     /**

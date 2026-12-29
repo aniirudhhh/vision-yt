@@ -126,7 +126,8 @@ In-app updates run automatically from v0.1.9 onward (Settings &rarr; About &rarr
 - Threaded comments sheet with replies, pinned/hearted badges, and clickable timestamps.
 - Synced LRCLIB lyrics panel with smooth line-shift animation and tap-to-seek.
 - Full channel profiles with banners, avatars, section tabs, playlists, infinite scroll, and Subscribe feedback.
-- Live debounced search with always-visible recent searches and a 16:9 discover grid.
+- Live debounced search with voice search, double-tap Search tab to open the keyboard, always-visible recent searches, and mixed results (`All`, `Videos`, `Channels`, `Playlists`).
+- Opens `youtu.be`, `youtube.com`, and `music.youtube.com` links via Share or Android App Links — playing shared videos/Shorts/Live links directly and opening shared playlists & channels in full-screen views.
 
 </details>
 

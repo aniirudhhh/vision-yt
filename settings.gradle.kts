@@ -15,5 +15,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "NuvioYT"
+rootProject.name = "VISION"
 include(":app")

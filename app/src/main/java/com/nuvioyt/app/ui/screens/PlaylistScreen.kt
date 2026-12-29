@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -33,6 +34,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -48,7 +50,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import com.nuvioyt.app.data.ChannelEngine
 import com.nuvioyt.app.data.ChannelNavRequest
+import com.nuvioyt.app.data.RemotePlaylistData
 import com.nuvioyt.app.data.TasteStore
 import com.nuvioyt.app.data.VideoItem
 import com.nuvioyt.app.ui.components.VideoListRow
@@ -403,5 +407,266 @@ fun PlaylistScreen(
                 onClose()
             },
         )
+    }
+}
+
+/**
+ * Full-screen remote YouTube playlist viewer opened from shared/clicked playlist links.
+ */
+@Composable
+fun RemotePlaylistScreen(
+    playlistId: String,
+    onPlayPlaylist: (List<VideoItem>, Int) -> Unit,
+    onOpenChannel: (ChannelNavRequest) -> Unit,
+    onMoreClick: (VideoItem) -> Unit,
+    onClose: () -> Unit,
+) {
+    val palette = MaterialTheme.nuvioPalette
+    var playlist by remember(playlistId) { mutableStateOf<RemotePlaylistData?>(null) }
+    var isLoading by remember(playlistId) { mutableStateOf(true) }
+
+    BackHandler(onBack = onClose)
+
+    LaunchedEffect(playlistId) {
+        isLoading = true
+        playlist = ChannelEngine.loadPlaylist(playlistId)
+        isLoading = false
+    }
+
+    val loaded = playlist
+    if (isLoading) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(palette.background)
+                .statusBarsPadding(),
+        ) {
+            Surface(
+                onClick = onClose,
+                shape = RoundedCornerShape(NuvioRadius.lg),
+                color = palette.surfaceCard,
+                border = BorderStroke(0.5.dp, palette.borderStrong),
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                    .size(36.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = VisionIcons.ArrowBack,
+                        contentDescription = "Back",
+                        tint = palette.textPrimary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+            CircularProgressIndicator(
+                color = palette.accent,
+                modifier = Modifier.align(Alignment.Center).size(32.dp),
+            )
+        }
+        return
+    }
+
+    if (loaded == null) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(palette.background)
+                .statusBarsPadding(),
+            contentAlignment = Alignment.Center,
+        ) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.padding(24.dp),
+            ) {
+                Text(
+                    "Couldn't load playlist",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = palette.textMuted,
+                    textAlign = TextAlign.Center,
+                )
+                Button(
+                    onClick = onClose,
+                    shape = RoundedCornerShape(NuvioRadius.xl),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = palette.surface,
+                        contentColor = palette.textPrimary,
+                    ),
+                ) {
+                    Text("Back")
+                }
+            }
+        }
+        return
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(palette.background)
+            .navigationBarsPadding(),
+    ) {
+        LazyColumn(
+            contentPadding = PaddingValues(bottom = 112.dp),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            item(key = "remote_pl_hero") {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(400.dp),
+                ) {
+                    if (loaded.thumbnail.isNotBlank()) {
+                        AsyncImage(
+                            model = loaded.thumbnail,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        Box(Modifier.fillMaxSize().background(palette.surfaceCard))
+                    }
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    0f to androidx.compose.ui.graphics.Color.Transparent,
+                                    0.3f to androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.18f),
+                                    1f to androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.94f),
+                                ),
+                            ),
+                    )
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 22.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(
+                            text = "YOUTUBE PLAYLIST",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.75f),
+                        )
+                        Text(
+                            text = loaded.title,
+                            style = MaterialTheme.typography.headlineLarge.copy(fontWeight = FontWeight.Bold),
+                            color = androidx.compose.ui.graphics.Color.White,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = "${loaded.author} · ${loaded.streamCount} video${if (loaded.streamCount == 1L) "" else "s"}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.78f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        if (loaded.videos.isNotEmpty()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Button(
+                                    onClick = { onPlayPlaylist(loaded.videos, 0) },
+                                    modifier = Modifier.weight(1f).height(46.dp),
+                                    shape = RoundedCornerShape(NuvioRadius.xl),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = palette.accent,
+                                        contentColor = palette.onAccent,
+                                    ),
+                                ) {
+                                    Icon(VisionIcons.Play, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Play all", style = MaterialTheme.typography.labelLarge)
+                                }
+                                Button(
+                                    onClick = { onPlayPlaylist(loaded.videos.shuffled(), 0) },
+                                    modifier = Modifier.weight(1f).height(46.dp),
+                                    shape = RoundedCornerShape(NuvioRadius.xl),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.46f),
+                                        contentColor = androidx.compose.ui.graphics.Color.White,
+                                    ),
+                                ) {
+                                    Icon(VisionIcons.Shuffle, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Shuffle", style = MaterialTheme.typography.labelLarge)
+                                }
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .fillMaxWidth()
+                            .statusBarsPadding()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Surface(
+                            onClick = onClose,
+                            shape = RoundedCornerShape(NuvioRadius.lg),
+                            color = androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.38f),
+                            border = BorderStroke(0.5.dp, androidx.compose.ui.graphics.Color.White.copy(alpha = 0.22f)),
+                            modifier = Modifier.size(36.dp),
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = VisionIcons.ArrowBack,
+                                    contentDescription = "Back",
+                                    tint = androidx.compose.ui.graphics.Color.White,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                            }
+                        }
+                        Text(
+                            text = loaded.title,
+                            style = MaterialTheme.typography.titleLarge,
+                            color = androidx.compose.ui.graphics.Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+            }
+
+            if (loaded.videos.isEmpty()) {
+                item(key = "remote_pl_empty") {
+                    Text(
+                        text = "This playlist has no playable videos.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = palette.textMuted,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 40.dp),
+                    )
+                }
+            } else {
+                itemsIndexed(loaded.videos, key = { idx, v -> "${v.id}_$idx" }) { idx, video ->
+                    VideoListRow(
+                        item = video,
+                        onClick = { onPlayPlaylist(loaded.videos, idx) },
+                        onChannelClick = {
+                            onOpenChannel(
+                                ChannelNavRequest(
+                                    name = video.author,
+                                    url = video.uploaderUrl,
+                                    avatar = video.uploaderAvatar,
+                                ),
+                            )
+                        },
+                        onMoreClick = { onMoreClick(video) },
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                    )
+                }
+            }
+        }
     }
 }

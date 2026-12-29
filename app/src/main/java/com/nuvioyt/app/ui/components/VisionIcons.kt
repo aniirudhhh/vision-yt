@@ -36,6 +36,7 @@ import com.composables.icons.lucide.LockKeyholeOpen
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.Maximize
 import com.composables.icons.lucide.MessageSquare
+import com.composables.icons.lucide.Mic
 import com.composables.icons.lucide.Minimize
 import com.composables.icons.lucide.Palette
 import com.composables.icons.lucide.Pause
@@ -77,6 +78,7 @@ import com.composables.icons.lucide.X
 object VisionIcons {
     val Home: ImageVector get() = Lucide.House
     val Search: ImageVector get() = Lucide.Search
+    val Mic: ImageVector get() = Lucide.Mic
     val Library: ImageVector get() = Lucide.Library
     val Profile: ImageVector get() = Lucide.User
     val Account: ImageVector get() = Lucide.CircleUser

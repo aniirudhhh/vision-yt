@@ -2,6 +2,7 @@ package com.nuvioyt.app
 
 import android.Manifest
 import android.app.PictureInPictureParams
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.os.Build
@@ -83,7 +84,9 @@ import com.nuvioyt.app.data.StreamBundle
 import com.nuvioyt.app.data.TasteStore
 import com.nuvioyt.app.data.VideoItem
 import com.nuvioyt.app.data.YouTubeCookieStore
+import com.nuvioyt.app.data.YouTubeDeepLink
 import com.nuvioyt.app.data.YouTubeEngine
+import com.nuvioyt.app.data.YouTubeLinkParser
 import com.nuvioyt.app.data.party.PartyRepository
 import com.nuvioyt.app.player.PlayerBridge
 import com.nuvioyt.app.player.PlayerHost
@@ -112,6 +115,7 @@ import com.nuvioyt.app.ui.screens.LibraryScreen
 import com.nuvioyt.app.ui.screens.NewYearRevealScreen
 import com.nuvioyt.app.ui.screens.PlayerScreen
 import com.nuvioyt.app.ui.screens.PlaylistScreen
+import com.nuvioyt.app.ui.screens.RemotePlaylistScreen
 import com.nuvioyt.app.ui.screens.SearchScreen
 import com.nuvioyt.app.ui.screens.SettingsScreen
 import com.nuvioyt.app.ui.screens.SubscriptionsScreen
@@ -126,15 +130,43 @@ import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private var isInPipState by mutableStateOf(false)
+    private val pendingDeepLink = mutableStateOf<YouTubeDeepLink?>(null)
+
+    private fun captureDeepLink(intent: Intent?) {
+        if (intent == null) return
+        val parsed = when (intent.action) {
+            Intent.ACTION_VIEW -> YouTubeLinkParser.parseUri(intent.data)
+            Intent.ACTION_SEND -> {
+                val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)
+                    ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.text?.toString()
+                YouTubeLinkParser.parseFromText(sharedText)
+            }
+            else -> null
+        }
+        if (parsed != null) {
+            pendingDeepLink.value = parsed
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        captureDeepLink(intent)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         PlayerBridge.cancelPendingShutdown()
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        captureDeepLink(intent)
         setContent {
             val settings by AppSettingsStore.state.collectAsState()
             NuvioTheme(preset = settings.preset, amoled = settings.amoledBlack) {
-                NuvioYTAppRoot(isInPip = isInPipState)
+                NuvioYTAppRoot(
+                    isInPip = isInPipState,
+                    pendingDeepLink = pendingDeepLink.value,
+                    onConsumeDeepLink = { pendingDeepLink.value = null },
+                )
             }
         }
     }
@@ -174,10 +206,15 @@ class MainActivity : ComponentActivity() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun NuvioYTAppRoot(isInPip: Boolean) {
+private fun NuvioYTAppRoot(
+    isInPip: Boolean,
+    pendingDeepLink: YouTubeDeepLink? = null,
+    onConsumeDeepLink: () -> Unit = {},
+) {
     val context = LocalContext.current
     val palette = MaterialTheme.nuvioPalette
     var activeTab by remember { mutableIntStateOf(0) } // 0=Home, 1=Search, 2=Subs, 3=Library
+    var searchFocusTrigger by remember { mutableIntStateOf(0) }
     var visitedTabs by remember { mutableStateOf(setOf(0)) }
     var showProfileModal by remember { mutableStateOf(false) }
     var showHomePartySheet by remember { mutableStateOf(false) }
@@ -189,6 +226,9 @@ private fun NuvioYTAppRoot(isInPip: Boolean) {
     var activePlaylistId by remember { mutableStateOf<String?>(null) }
     var lastRenderedPlaylistId by remember { mutableStateOf<String?>(null) }
     if (activePlaylistId != null) lastRenderedPlaylistId = activePlaylistId
+    var activeRemotePlaylistId by remember { mutableStateOf<String?>(null) }
+    var lastRenderedRemotePlaylistId by remember { mutableStateOf<String?>(null) }
+    if (activeRemotePlaylistId != null) lastRenderedRemotePlaylistId = activeRemotePlaylistId
     var homeScrollToTopToken by remember { mutableIntStateOf(0) }
     var optionsTarget by remember { mutableStateOf<VideoItem?>(null) }
     var optionsOrigin by remember { mutableStateOf(VideoOptionsOrigin.FEED) }
@@ -282,6 +322,15 @@ private fun NuvioYTAppRoot(isInPip: Boolean) {
     }
 
     fun selectTab(index: Int) {
+        // Smart one-handed Search:
+        // 1st tap opens Search cleanly; re-tapping Search while already on Search opens the keyboard.
+        val playerExpanded = playerHost.hasActiveVideo && !playerHost.isMinimized
+        if (index == 1 && activeTab == 1 &&
+            !playerExpanded && !showSettings && !showYouTubeLogin &&
+            activeChannel == null && activePlaylistId == null && activeRemotePlaylistId == null
+        ) {
+            searchFocusTrigger += 1
+        }
         visitedTabs = visitedTabs + index
         activeTab = index
         navBarScrollState.expand()
@@ -302,10 +351,10 @@ private fun NuvioYTAppRoot(isInPip: Boolean) {
             cached == null
         if (isBrandNewZeroLoginUser) {
             isLoadingFeeds = false
-            showTopicPicker = true
+            if (pendingDeepLink == null) showTopicPicker = true
         } else {
             val greetingYear = runCatching { resolveNewYearGreetingYear() }.getOrNull()
-            if (greetingYear != null && AppSettingsStore.current.lastGreetingYear < greetingYear) {
+            if (pendingDeepLink == null && greetingYear != null && AppSettingsStore.current.lastGreetingYear < greetingYear) {
                 newYearDisplayYear = greetingYear
                 showNewYearReveal = true
             }
@@ -321,7 +370,7 @@ private fun NuvioYTAppRoot(isInPip: Boolean) {
                 loadFeeds(isRefresh = false)
             }
         }
-        if (!playerHost.hasActiveVideo) {
+        if (!playerHost.hasActiveVideo && pendingDeepLink == null) {
             TasteStore.profile.continueWatching?.let { item ->
                 playerHost.openVideo(item, startMinimized = true, startPaused = true)
             }
@@ -366,6 +415,50 @@ private fun NuvioYTAppRoot(isInPip: Boolean) {
         }
     }
 
+    // Wait for TasteStore init, then consume & dispatch on `scope` so clearing `pendingDeepLink`
+    // never cancels opening or playback.
+    LaunchedEffect(pendingDeepLink, isTasteStoreInitialized) {
+        val link = pendingDeepLink ?: return@LaunchedEffect
+        if (!isTasteStoreInitialized) return@LaunchedEffect
+        onConsumeDeepLink()
+        scope.launch {
+            showSettings = false
+            showYouTubeLogin = false
+            showProfileModal = false
+            showHomePartySheet = false
+            showTopicPicker = false
+            showNewYearReveal = false
+            optionsTarget = null
+            playlistTarget = null
+            downloadTarget = null
+            activeChannel = null
+            activePlaylistId = null
+            activeRemotePlaylistId = null
+            when (link) {
+                is YouTubeDeepLink.Video -> {
+                    playerHost.openVideo(
+                        VideoItem(
+                            id = link.videoId,
+                            title = "",
+                            author = "",
+                            thumbnail = "https://i.ytimg.com/vi/${link.videoId}/hqdefault.jpg",
+                        ),
+                        startMinimized = false,
+                        startPaused = false,
+                    )
+                }
+                is YouTubeDeepLink.Playlist -> {
+                    playerHost.minimize()
+                    activeRemotePlaylistId = link.playlistId
+                }
+                is YouTubeDeepLink.Channel -> {
+                    playerHost.minimize()
+                    activeChannel = ChannelNavRequest(name = link.name, url = link.url)
+                }
+            }
+        }
+    }
+
     val isPlayerExpanded = playerHost.hasActiveVideo && (!playerHost.isMinimized || isInPip)
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -376,8 +469,8 @@ private fun NuvioYTAppRoot(isInPip: Boolean) {
         }
     }
 
-    val showNavbar = !isInPip && !showSettings && !showYouTubeLogin && activeChannel == null && activePlaylistId == null && !isPlayerExpanded
-    val hasOverlayOpen = showSettings || showYouTubeLogin || activeChannel != null || activePlaylistId != null || isPlayerExpanded
+    val showNavbar = !isInPip && !showSettings && !showYouTubeLogin && activeChannel == null && activePlaylistId == null && activeRemotePlaylistId == null && !isPlayerExpanded
+    val hasOverlayOpen = showSettings || showYouTubeLogin || activeChannel != null || activePlaylistId != null || activeRemotePlaylistId != null || isPlayerExpanded
 
     CompositionLocalProvider(
         LocalHazeState provides hazeState,
@@ -425,6 +518,7 @@ private fun NuvioYTAppRoot(isInPip: Boolean) {
                                     !showYouTubeLogin &&
                                     activeChannel == null &&
                                     activePlaylistId == null &&
+                                    activeRemotePlaylistId == null &&
                                     !playerHost.hasActiveVideo,
                                 onRefresh = { loadFeeds(isRefresh = true) },
                                 onProfileClick = { showProfileModal = true },
@@ -592,6 +686,7 @@ private fun NuvioYTAppRoot(isInPip: Boolean) {
                         ) {
                             SearchScreen(
                                 feeds = feeds,
+                                focusRequestNonce = searchFocusTrigger,
                                 onPlayVideo = { playerHost.openVideo(it) },
                                 onOpenChannel = { activeChannel = it },
                                 onMoreClick = { openVideoOptions(it) },
@@ -874,6 +969,21 @@ private fun NuvioYTAppRoot(isInPip: Boolean) {
                     )
                 }
             }
+            AnimatedVisibility(
+                visible = activeRemotePlaylistId != null && !isPlayerExpanded && !showSettings && !showYouTubeLogin && activeChannel == null && activePlaylistId == null,
+                enter = slideInHorizontally(tween(300, easing = navEasing)) { (it * 0.35f).toInt() } + fadeIn(tween(240)),
+                exit = slideOutHorizontally(tween(240, easing = navEasing)) { (it * 0.35f).toInt() } + fadeOut(tween(180)),
+            ) {
+                lastRenderedRemotePlaylistId?.let { plId ->
+                    RemotePlaylistScreen(
+                        playlistId = plId,
+                        onPlayPlaylist = { items, idx -> playerHost.openPlaylist(items, idx) },
+                        onOpenChannel = { activeChannel = it },
+                        onMoreClick = { openVideoOptions(it) },
+                        onClose = { activeRemotePlaylistId = null },
+                    )
+                }
+            }
         }
 
         // Single unified live-video morph layer (full player <-> YouTube floating mini-player <-> PiP)
@@ -881,7 +991,7 @@ private fun NuvioYTAppRoot(isInPip: Boolean) {
             PlayerScreen(
                 host = playerHost,
                 isInPip = isInPip,
-                showNavbarBehindMini = !showSettings && !showYouTubeLogin && activeChannel == null && activePlaylistId == null,
+                showNavbarBehindMini = !showSettings && !showYouTubeLogin && activeChannel == null && activePlaylistId == null && activeRemotePlaylistId == null,
                 subscriptionsVersion = subscriptionsVersion,
                 onOpenChannel = { activeChannel = it },
                 onSubscriptionsChanged = { subscriptionsVersion++ },

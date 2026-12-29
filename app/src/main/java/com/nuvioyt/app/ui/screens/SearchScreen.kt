@@ -2,6 +2,13 @@ package com.nuvioyt.app.ui.screens
 
 import com.nuvioyt.app.ui.components.VisionIcons
 
+import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.speech.RecognizerIntent
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -55,6 +62,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -62,6 +71,7 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
@@ -103,14 +113,26 @@ private val NuvioTextMuted = Color(0xFF969CA3)
 @Composable
 fun SearchScreen(
     feeds: TasteStore.FeedData? = null,
+    focusRequestNonce: Int = 0,
     onPlayVideo: (VideoItem) -> Unit,
     onOpenChannel: (ChannelNavRequest) -> Unit = {},
     onMoreClick: (VideoItem) -> Unit = {},
 ) {
     val palette = MaterialTheme.nuvioPalette
+    val context = LocalContext.current
     val listState = rememberLazyListState()
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
+    val focusRequester = remember { FocusRequester() }
+    var lastHandledFocusNonce by remember { mutableStateOf(focusRequestNonce) }
+    LaunchedEffect(focusRequestNonce) {
+        if (focusRequestNonce == lastHandledFocusNonce) return@LaunchedEffect
+        lastHandledFocusNonce = focusRequestNonce
+        runCatching {
+            focusRequester.requestFocus()
+            keyboardController?.show()
+        }
+    }
     val openVideo: (VideoItem) -> Unit = { item ->
         focusManager.clearFocus()
         keyboardController?.hide()
@@ -172,7 +194,7 @@ fun SearchScreen(
         }
     }
 
-    // Submit a query (from keyboard Search, tapping a suggestion, or tapping a recent search).
+    // Submit a query (from keyboard Search, voice search, suggestion, or recent search).
     fun submitSearch(rawQuery: String) {
         val normalized = rawQuery.trim()
         if (normalized.isBlank()) return
@@ -192,6 +214,34 @@ fun SearchScreen(
         focusManager.clearFocus()
         keyboardController?.hide()
         scope.launch { runCatching { listState.scrollToItem(0) } }
+    }
+
+    val voiceSearchLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val spoken = result.data
+                ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                ?.firstOrNull()
+                ?.trim()
+            if (!spoken.isNullOrEmpty()) {
+                submitSearch(spoken)
+            }
+        }
+    }
+
+    fun launchVoiceSearch() {
+        focusManager.clearFocus()
+        keyboardController?.hide()
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "Say a video, channel, or topic")
+        }
+        try {
+            voiceSearchLauncher.launch(intent)
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(context, "Voice search is not available on this device", Toast.LENGTH_SHORT).show()
+        }
     }
 
     // Switch filters without ever showing stale items from the previous tab.
@@ -345,60 +395,85 @@ fun SearchScreen(
                     .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 6.dp),
             )
 
-            OutlinedTextField(
-                value = query,
-                onValueChange = { query = it },
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-                    .onFocusChanged { state ->
-                        val gained = state.isFocused && !isSearchFocused
-                        isSearchFocused = state.isFocused
-                        if (gained) {
-                            keyboardController?.show()
-                        }
+                    .padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    modifier = Modifier
+                        .weight(1f)
+                        .focusRequester(focusRequester)
+                        .onFocusChanged { state ->
+                            val gained = state.isFocused && !isSearchFocused
+                            isSearchFocused = state.isFocused
+                            if (gained) {
+                                keyboardController?.show()
+                            }
+                        },
+                    singleLine = true,
+                    shape = RoundedCornerShape(16.dp), // NuvioTokens.Radius.xl
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(
+                        onSearch = { submitSearch(query) },
+                    ),
+                    placeholder = {
+                        Text(
+                            text = "Search videos, channels...",
+                            color = NuvioTextMuted,
+                            fontSize = 16.sp,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     },
-                singleLine = true,
-                shape = RoundedCornerShape(16.dp), // NuvioTokens.Radius.xl
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(
-                    onSearch = { submitSearch(query) },
-                ),
-                placeholder = {
-                    Text(
-                        text = "Search videos, channels...",
-                        color = NuvioTextMuted,
-                        fontSize = 16.sp,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                },
-                textStyle = MaterialTheme.typography.bodyLarge.copy(
-                    color = NuvioTextPrimary,
-                    textDirection = TextDirection.Content,
-                ),
-                trailingIcon = if (query.isNotBlank()) {
-                    {
-                        IconButton(onClick = { query = "" }) {
-                            Icon(
-                                imageVector = VisionIcons.Close,
-                                contentDescription = "Clear",
-                                tint = NuvioTextMuted,
-                            )
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(
+                        color = NuvioTextPrimary,
+                        textDirection = TextDirection.Content,
+                    ),
+                    trailingIcon = if (query.isNotBlank()) {
+                        {
+                            IconButton(onClick = { query = "" }) {
+                                Icon(
+                                    imageVector = VisionIcons.Close,
+                                    contentDescription = "Clear",
+                                    tint = NuvioTextMuted,
+                                )
+                            }
                         }
-                    }
-                } else {
-                    null
-                },
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = MaterialTheme.nuvioPalette.borderSelected,
-                    unfocusedBorderColor = MaterialTheme.nuvioPalette.borderDefault,
-                    focusedContainerColor = MaterialTheme.nuvioPalette.surface,
-                    unfocusedContainerColor = MaterialTheme.nuvioPalette.surface,
-                    cursorColor = MaterialTheme.nuvioPalette.accent,
-                ),
-            )
+                    } else {
+                        null
+                    },
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = MaterialTheme.nuvioPalette.borderSelected,
+                        unfocusedBorderColor = MaterialTheme.nuvioPalette.borderDefault,
+                        focusedContainerColor = MaterialTheme.nuvioPalette.surface,
+                        unfocusedContainerColor = MaterialTheme.nuvioPalette.surface,
+                        cursorColor = MaterialTheme.nuvioPalette.accent,
+                    ),
+                )
+
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.nuvioPalette.surface)
+                        .border(0.5.dp, MaterialTheme.nuvioPalette.borderDefault, CircleShape)
+                        .clickable { launchVoiceSearch() },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = VisionIcons.Mic,
+                        contentDescription = "Voice search",
+                        tint = NuvioTextPrimary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
 
             if (!showSuggestions && !submittedQuery.isNullOrBlank()) {
                 Row(

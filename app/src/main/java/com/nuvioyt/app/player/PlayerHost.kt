@@ -1244,8 +1244,10 @@ class PlayerHost(
             TasteStore.isDisliked(item.id) -> -1
             else -> 0
         }
-        TasteStore.recordPlay(item)
-        onLibraryChanged()
+        if (item.title.isNotBlank()) {
+            TasteStore.recordPlay(item)
+            onLibraryChanged()
+        }
         PlayerBridge.isVideoActive = true
         syncSnapshot()
 
@@ -1347,6 +1349,31 @@ class PlayerHost(
                 .onSuccess { data ->
                     if (currentItem?.id != item.id) return@onSuccess
                     bundle = data
+                    // Enrich bare deep-link placeholders with real YouTube metadata before saving history.
+                    val resolvedItem = if (item.title.isBlank() || item.author.isBlank() || item.thumbnail.isBlank()) {
+                        val enriched = item.copy(
+                            title = item.title.ifBlank { data.title },
+                            author = item.author.ifBlank { data.author },
+                            thumbnail = item.thumbnail.ifBlank { data.thumbnail },
+                            uploaderUrl = item.uploaderUrl.ifBlank { data.uploaderUrl },
+                            uploaderAvatar = item.uploaderAvatar.ifBlank { data.uploaderAvatar },
+                            views = if (item.views >= 0L) item.views else data.views,
+                            durationSec = if (item.durationSec > 0L) item.durationSec else data.durationSec,
+                            isLive = item.isLive || data.isLive,
+                        )
+                        val updatedQ = queue.toMutableList()
+                        if (currentIndex in updatedQ.indices && updatedQ[currentIndex].id == item.id) {
+                            updatedQ[currentIndex] = enriched
+                            queue = updatedQ
+                        }
+                        if (enriched.title.isNotBlank()) {
+                            TasteStore.recordPlay(enriched)
+                            onLibraryChanged()
+                        }
+                        enriched
+                    } else {
+                        item
+                    }
                     chapters = ChapterParser.parse(data.description, data.durationSec * 1000L)
                     isLoadingStream = false
                     // Keep recommendations anchored to the CURRENTLY playing video (never stale earlier videos!)
@@ -1360,7 +1387,7 @@ class PlayerHost(
                             .filterNot { it.id == item.id || it.id in manualIds || TasteStore.isHiddenVideo(it) }
                             .take(15)
                         if (freshRelated.isNotEmpty()) {
-                            val nextQ = listOf(item) + manualTail + freshRelated
+                            val nextQ = listOf(resolvedItem) + manualTail + freshRelated
                             currentIndex = 0
                             queue = nextQ
                             nextQ
