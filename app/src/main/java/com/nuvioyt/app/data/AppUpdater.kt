@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
@@ -66,8 +67,9 @@ sealed interface UpdateState {
 /**
  * Lightweight GitHub Releases in-app updater for VISION.
  *
- * - Polls `/releases/latest` at most once every 12h automatically (or immediately when triggered
- *   manually from Settings -> About).
+ * - Checks `/releases?per_page=30` (falling back to `/releases/latest`) at most once every 12h
+ *   automatically (or immediately when triggered manually from Settings -> About), selecting the
+ *   highest semantic version among published non-draft releases that ship an APK asset.
  * - Picks the standard R8 APK (`VISION-vX.Y.Z.apk`), skipping `-unminified` builds.
  * - Verifies GitHub's SHA-256 asset digest when present before handing the APK to Android's
  *   native package installer via `FileProvider`.
@@ -75,6 +77,7 @@ sealed interface UpdateState {
  */
 object AppUpdater {
     private const val TAG = "VisionUpdater"
+    private const val GITHUB_RELEASES_LIST_URL = "https://api.github.com/repos/aniirudhhh/vision-yt/releases?per_page=30"
     private const val GITHUB_LATEST_URL = "https://api.github.com/repos/aniirudhhh/vision-yt/releases/latest"
     private const val GITHUB_ACCEPT = "application/vnd.github+json"
     private const val PREFS_NAME = "vision_updater"
@@ -356,6 +359,29 @@ object AppUpdater {
     }
 
     private fun fetchLatestRelease(): UpdateRelease? {
+        val listRequest = Request.Builder()
+            .url(GITHUB_RELEASES_LIST_URL)
+            .header("Accept", GITHUB_ACCEPT)
+            .header("User-Agent", "VISION/${BuildConfig.VERSION_NAME}")
+            .build()
+
+        val bestFromList = client.newCall(listRequest).execute().use { response ->
+            when (response.code) {
+                404 -> return null
+                403, 429 -> throw IOException("GitHub rate limit reached. Try again later.")
+            }
+            if (!response.isSuccessful) {
+                null
+            } else {
+                val arr = json.parseToJsonElement(response.body.string()) as? JsonArray ?: return@use null
+                arr.mapNotNull { it as? JsonObject }
+                    .mapNotNull { parseRelease(it) }
+                    .maxWithOrNull { a, b -> compareVersions(a.version, b.version) }
+            }
+        }
+        if (bestFromList != null) return bestFromList
+
+        // Fallback to /releases/latest if list endpoint returned nothing usable
         val request = Request.Builder()
             .url(GITHUB_LATEST_URL)
             .header("Accept", GITHUB_ACCEPT)
@@ -455,16 +481,18 @@ object AppUpdater {
     internal fun normalizeVersion(raw: String): String =
         raw.trim().removePrefix("v").removePrefix("V").substringBefore("-").substringBefore("+")
 
-    internal fun isNewerVersion(remote: String, current: String): Boolean {
-        val rParts = normalizeVersion(remote).split(".").mapNotNull { it.toIntOrNull() }
-        val cParts = normalizeVersion(current).split(".").mapNotNull { it.toIntOrNull() }
-        if (rParts.isEmpty() || cParts.isEmpty()) return false
-        val maxLen = maxOf(rParts.size, cParts.size)
+    internal fun compareVersions(a: String, b: String): Int {
+        val aParts = normalizeVersion(a).split(".").mapNotNull { it.takeWhile(Char::isDigit).toIntOrNull() }
+        val bParts = normalizeVersion(b).split(".").mapNotNull { it.takeWhile(Char::isDigit).toIntOrNull() }
+        val maxLen = maxOf(aParts.size, bParts.size)
         for (i in 0 until maxLen) {
-            val r = rParts.getOrElse(i) { 0 }
-            val c = cParts.getOrElse(i) { 0 }
-            if (r != c) return r > c
+            val av = aParts.getOrElse(i) { 0 }
+            val bv = bParts.getOrElse(i) { 0 }
+            if (av != bv) return av.compareTo(bv)
         }
-        return false
+        return 0
     }
+
+    internal fun isNewerVersion(remote: String, current: String): Boolean =
+        compareVersions(remote, current) > 0
 }
